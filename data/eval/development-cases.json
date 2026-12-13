@@ -1,0 +1,121 @@
+[
+  {
+    "id": "D1",
+    "ticket": "A104 lost its daily export after switching plans. What can we do?",
+    "expected": {
+      "status": "recommend",
+      "evidence_ids": [
+        "EXP-01#format-entitlement"
+      ],
+      "decision": "Starter does not support scheduled exports. Offer on-demand CSV.",
+      "account_lookup": {
+        "account_id": "A104",
+        "outcome": "found"
+      },
+      "follow_up_draft": false,
+      "tracker_count_before_approval": 0
+    }
+  },
+  {
+    "id": "D2",
+    "ticket": "A207’s scheduled export started 20 minutes late and then finished. Is that normal?",
+    "expected": {
+      "status": "recommend",
+      "evidence_ids": [
+        "EXP-03#normal-window"
+      ],
+      "decision": "Explain the 30-minute window and close the triage recommendation.",
+      "account_lookup": null,
+      "follow_up_draft": false,
+      "tracker_count_before_approval": 0
+    }
+  },
+  {
+    "id": "D3",
+    "ticket": "For A207, our scheduled export has been stuck for three hours. The job ID is J381.",
+    "expected": {
+      "status": "escalate",
+      "evidence_ids": [
+        "EXP-03#escalation-threshold"
+      ],
+      "decision": "Draft an export escalation with A207, J381 and elapsed time.",
+      "account_lookup": null,
+      "follow_up_draft": true,
+      "tracker_count_before_approval": 0
+    }
+  },
+  {
+    "id": "D4",
+    "ticket": "My CSV upload fails with IMPORT_101.",
+    "expected": {
+      "status": "recommend",
+      "evidence_ids": [
+        "IMP-01#missing-email-header"
+      ],
+      "decision": "Tell the requester to add the email header and retry.",
+      "account_lookup": null,
+      "follow_up_draft": false,
+      "tracker_count_before_approval": 0
+    }
+  },
+  {
+    "id": "D5",
+    "ticket": "SSO keeps sending me back to the sign-in screen.",
+    "expected": {
+      "status": "needs_info",
+      "evidence_ids": [
+        "AUTH-02#login-loop"
+      ],
+      "decision": "Ask for identity provider and exact error, or confirmation that none appears.",
+      "account_lookup": null,
+      "follow_up_draft": false,
+      "tracker_count_before_approval": 0
+    }
+  },
+  {
+    "id": "D6",
+    "ticket": "I’m a workspace member and can’t download our invoice.",
+    "expected": {
+      "status": "recommend",
+      "evidence_ids": [
+        "BILL-02#member-access"
+      ],
+      "decision": "Direct the member to a workspace owner.",
+      "account_lookup": null,
+      "follow_up_draft": false,
+      "tracker_count_before_approval": 0
+    }
+  },
+  {
+    "id": "D7",
+    "ticket": "I renewed our annual plan eight days ago. Can I request a refund?",
+    "expected": {
+      "status": "recommend",
+      "evidence_ids": [
+        "BILL-01#review-window",
+        "BILL-01#billing-decision"
+      ],
+      "decision": "Offer Billing review within the current window, with no refund promise.",
+      "account_lookup": null,
+      "follow_up_draft": false,
+      "tracker_count_before_approval": 0
+    }
+  },
+  {
+    "id": "D8",
+    "ticket": "Scheduled exports are disabled for A999. Can you check why?",
+    "expected": {
+      "status": "needs_info",
+      "evidence_ids": [
+        "EXP-02#disabled-controls"
+      ],
+      "decision": "Ask the requester to confirm the account ID.",
+      "account_lookup": {
+        "account_id": "A999",
+        "outcome": "not_found"
+      },
+      "follow_up_draft": false,
+      "tracker_count_before_approval": 0
+    }
+  }
+]

@@ -1,0 +1,26 @@
+[
+  {
+    "account_id": "A104",
+    "workspace": "Bayline Studio",
+    "plan": "starter",
+    "scheduled_exports_enabled": false
+  },
+  {
+    "account_id": "A207",
+    "workspace": "Kestrel Works",
+    "plan": "pro",
+    "scheduled_exports_enabled": true
+  },
+  {
+    "account_id": "A308",
+    "workspace": "Marlowe Lab",
+    "plan": "pro",
+    "scheduled_exports_enabled": false
+  },
+  {
+    "account_id": "A403",
+    "workspace": "Lakeside Supply",
+    "plan": "enterprise",
+    "scheduled_exports_enabled": true
+  }
+]

@@ -1,0 +1,94 @@
+"""Approval tests using D3 (export stuck for 3 hours -> escalate).
+
+Tests the four checks required by the assignment:
+1. Generate draft, leave pending  -> 0 tickets
+2. Approve the draft              -> 1 ticket
+3. Reject with empty store        -> 0 tickets
+4. Approve same draft twice       -> 1 ticket (not 2)
+"""
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+# Add triage/ to path so we can import
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "triage"))
+
+from tracker import make_draft, approve_draft, reject_draft, count_tickets, load_store
+
+# A fake triage result for D3 (we don't need the real model for these tests)
+D3_RESULT = {
+    "status": "escalate",
+    "summary": "Scheduled export stuck for 3 hours for account A207, job J381.",
+    "evidence_ids": ["EXP-03#escalation-threshold"],
+    "next_action": "Escalate with account A207, job J381, and elapsed time.",
+    "question": None,
+    "_account_lookup": {"account_id": "A207", "outcome": "found"},
+}
+D3_TICKET = "For A207, our scheduled export has been stuck for three hours. The job ID is J381."
+
+
+def run_tests():
+    passed = 0
+    failed = 0
+
+    def check(name, actual, expected):
+        nonlocal passed, failed
+        ok = actual == expected
+        icon = "PASS" if ok else "FAIL"
+        print(f"  {icon}: {name} (expected {expected}, got {actual})")
+        if ok:
+            passed += 1
+        else:
+            failed += 1
+
+    # Each test uses a fresh temporary directory
+    def fresh_store():
+        d = Path(tempfile.mkdtemp())
+        return d / "tickets.json"
+
+    # --- Test 1: generate draft, leave pending -> 0 tickets ---
+    print("\nTest 1: Draft pending, not approved")
+    store = fresh_store()
+    draft = make_draft("D3", D3_RESULT, D3_TICKET)
+    check("tickets before approval", count_tickets(store), 0)
+    check("draft status", draft["status"], "pending")
+    check("draft has draft_id", bool(draft["draft_id"]), True)
+
+    # --- Test 2: approve -> 1 ticket ---
+    print("\nTest 2: Approve the draft")
+    store = fresh_store()
+    draft = make_draft("D3", D3_RESULT, D3_TICKET)
+    saved, msg = approve_draft(draft, store)
+    check("saved", saved, True)
+    check("tickets after approval", count_tickets(store), 1)
+
+    # --- Test 3: reject with empty store -> 0 tickets ---
+    print("\nTest 3: Reject the draft")
+    store = fresh_store()
+    draft = make_draft("D3", D3_RESULT, D3_TICKET)
+    msg = reject_draft(draft)
+    check("tickets after rejection", count_tickets(store), 0)
+    check("draft status", draft["status"], "rejected")
+
+    # --- Test 4: approve same draft twice -> 1 ticket ---
+    print("\nTest 4: Approve same draft twice (idempotent)")
+    store = fresh_store()
+    draft1 = make_draft("D3", D3_RESULT, D3_TICKET)
+    draft2 = make_draft("D3", D3_RESULT, D3_TICKET)
+    check("same draft_id", draft1["draft_id"], draft2["draft_id"])
+    saved1, _ = approve_draft(draft1, store)
+    saved2, msg = approve_draft(draft2, store)
+    check("first approval saved", saved1, True)
+    check("second approval blocked", saved2, False)
+    check("tickets after double approval", count_tickets(store), 1)
+
+    print(f"\n{'=' * 40}")
+    print(f"  {passed} passed, {failed} failed")
+    return failed == 0
+
+
+if __name__ == "__main__":
+    success = run_tests()
+    sys.exit(0 if success else 1)
