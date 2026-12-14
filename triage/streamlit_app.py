@@ -201,53 +201,18 @@ with tab_agent:
 
         with st.chat_message("assistant"):
             with st.spinner("Searching knowledge base..."):
-                if st.session_state.workflow_id:
-                    # Send as signal to running workflow
-                    async def ask_via_workflow():
-                        client = await get_client()
-                        handle = client.get_workflow_handle(st.session_state.workflow_id)
-                        req_id = uuid.uuid4().hex[:8]
-                        await handle.signal(TriageWorkflow.ask_agent, AgentQuestion(
-                            question=prompt, request_id=req_id,
-                        ))
-                        # Poll for answer
-                        import time
-                        for _ in range(30):
-                            answers = await handle.query(TriageWorkflow.get_agent_answers)
-                            for a in answers:
-                                if a["request_id"] == req_id:
-                                    return a
-                            time.sleep(1)
-                        return None
+                async def ask_direct():
+                    from workflows import activity_answer_question
+                    return await activity_answer_question(prompt)
 
-                    try:
-                        result = run_async(ask_via_workflow())
-                        if result:
-                            st.markdown(result["answer"])
-                            if result["evidence_ids"]:
-                                st.caption(f"📎 Sources: {', '.join(result['evidence_ids'])}")
-                            st.session_state.chat_history.append({
-                                "role": "assistant", "content": result["answer"],
-                                "evidence_ids": result["evidence_ids"],
-                            })
-                        else:
-                            st.error("Timeout waiting for answer")
-                    except Exception as e:
-                        st.error(f"Error: {e}")
-                else:
-                    # Direct call without workflow
-                    async def ask_direct():
-                        from workflows import activity_answer_question
-                        return await activity_answer_question(prompt)
-
-                    try:
-                        result = run_async(ask_direct())
-                        st.markdown(result["answer"])
-                        if result["evidence_ids"]:
-                            st.caption(f"📎 Sources: {', '.join(result['evidence_ids'])}")
-                        st.session_state.chat_history.append({
-                            "role": "assistant", "content": result["answer"],
-                            "evidence_ids": result["evidence_ids"],
-                        })
-                    except Exception as e:
-                        st.error(f"Error: {e}")
+                try:
+                    result = run_async(ask_direct())
+                    st.markdown(result["answer"])
+                    if result["evidence_ids"]:
+                        st.caption(f"📎 Sources: {', '.join(result['evidence_ids'])}")
+                    st.session_state.chat_history.append({
+                        "role": "assistant", "content": result["answer"],
+                        "evidence_ids": result["evidence_ids"],
+                    })
+                except Exception as e:
+                    st.error(f"Error: {e}")

@@ -146,7 +146,7 @@ async def activity_answer_question(question: str) -> dict:
         model=MODEL,
         contents=f"Question: {question}\n\nRelevant documents:\n{context}",
         config=types.GenerateContentConfig(
-            system_instruction="You are a support assistant. Answer the question using ONLY the provided documents. Be concise. Cite section IDs in brackets like [EXP-01#format-entitlement]. Answer in the same language as the question.",
+            system_instruction="You are a support assistant. Answer the question using ONLY the provided documents. Be concise. Cite section IDs in brackets like [EXP-01#format-entitlement]. IMPORTANT: You MUST answer in the EXACT same language the user wrote their question in. If the question is in English, answer in English. If in Hebrew, answer in Hebrew. Never switch languages.",
             temperature=0,
         ),
     )
