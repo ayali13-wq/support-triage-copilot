@@ -7,6 +7,7 @@ import streamlit as st
 from temporalio.client import Client
 
 from workflows import TriageInput, ApprovalSignal, AgentQuestion, TriageWorkflow
+from tracker import count_tickets
 
 TASK_QUEUE = "triage-queue"
 
@@ -175,6 +176,10 @@ with tab_triage:
 
             except Exception as e:
                 st.error(f"Cannot query workflow: {e}")
+
+            # Ticket tracker counter
+            st.divider()
+            st.metric("Approved tickets in tracker", count_tickets())
         else:
             st.info("Submit a ticket to see workflow logs here.")
 

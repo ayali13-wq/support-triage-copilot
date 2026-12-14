@@ -15,6 +15,7 @@ from workflows import (
     activity_call_model,
     activity_validate_result,
     activity_answer_question,
+    activity_save_ticket,
 )
 
 TASK_QUEUE = "triage-queue"
@@ -36,6 +37,7 @@ async def main():
             activity_call_model,
             activity_validate_result,
             activity_answer_question,
+            activity_save_ticket,
         ],
     )
     print(f"Worker started on queue '{TASK_QUEUE}'", flush=True)

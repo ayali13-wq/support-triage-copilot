@@ -123,6 +123,19 @@ async def activity_validate_result(raw: str) -> dict:
 
 
 @activity.defn
+async def activity_save_ticket(case_id: str, triage_result_json: str, ticket_text: str, approved: bool, reviewer: str) -> dict:
+    from tracker import make_draft, approve_draft, reject_draft, count_tickets
+    triage_result = json.loads(triage_result_json)
+    draft = make_draft(case_id, triage_result, ticket_text)
+    if approved:
+        saved, msg = approve_draft(draft)
+        return {"action": "approved", "saved": saved, "message": msg, "count": count_tickets()}
+    else:
+        msg = reject_draft(draft)
+        return {"action": "rejected", "saved": False, "message": msg, "count": count_tickets()}
+
+
+@activity.defn
 async def activity_answer_question(question: str) -> dict:
     from rag import embed_texts
     from supabase import create_client
@@ -238,11 +251,20 @@ class TriageWorkflow:
 
             await workflow.wait_condition(lambda: self.approval_signal is not None)
 
+            save_result = await workflow.execute_activity(
+                activity_save_ticket,
+                args=[input.case_id, json.dumps(triage_result), input.ticket,
+                      self.approval_signal.approved, self.approval_signal.reviewer],
+                start_to_close_timeout=timedelta(seconds=10),
+            )
+
             if self.approval_signal.approved:
                 self._log("approval", "approved", f"By {self.approval_signal.reviewer}: {self.approval_signal.note}")
+                self._log("tracker", "ok", save_result["message"])
                 triage_result["_approval"] = "approved"
             else:
                 self._log("approval", "rejected", f"By {self.approval_signal.reviewer}: {self.approval_signal.note}")
+                self._log("tracker", "ok", save_result["message"])
                 triage_result["_approval"] = "rejected"
         else:
             self._log("approval", "skipped", f"Status is {triage_result['status']}, no approval needed")
