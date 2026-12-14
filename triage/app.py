@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from schema import ValidationError, validate, parse_json
-from rag import load_sections, build_index, retrieve, format_context
+from rag import load_sections, build_index, retrieve, format_context, upsert_sections
 from mcp_server import (
     lookup_account, format_account_context,
     AccountNotFoundError, AccountTimeoutError,
@@ -84,8 +84,8 @@ def filter_citations(result, retrieved_ids):
 # Main triage flow
 # ---------------------------------------------------------------------------
 
-def triage_rag(ticket, sections_index, caller=None, retries=1, query_vec=None):
-    """Full triage: account lookup -> retrieve -> model -> validate -> filter.
+def triage_rag(ticket, caller=None, retries=1, query_vec=None):
+    """Full triage: account lookup -> retrieve from Supabase -> model -> validate -> filter.
 
     Pass query_vec to skip the embedding API call during testing.
     """
@@ -106,8 +106,8 @@ def triage_rag(ticket, sections_index, caller=None, retries=1, query_vec=None):
             account_context = f"\n\nAccount lookup: service timed out for {account_id}. Proceed without account details."
             account_outcome = "timeout"
 
-    # 2. Retrieve relevant sections
-    retrieved = retrieve(ticket, sections_index, top_k=3, query_vec=query_vec)
+    # 2. Retrieve relevant sections from Supabase
+    retrieved = retrieve(ticket, top_k=3, query_vec=query_vec)
     retrieved_ids = {sec["id"] for sec in retrieved}
     context_text = format_context(retrieved) + account_context
 
@@ -166,12 +166,12 @@ if __name__ == "__main__":
     a = p.parse_args()
     ticket = a.ticket or (load_ticket(a.case, a.cases_file) if a.case else sys.exit("give --ticket or --case"))
 
-    # Build index (calls the embeddings API once)
-    print("Loading knowledge base and building index...", file=sys.stderr)
-    sections = build_index(load_sections())
-    print(f"Indexed {len(sections)} sections ({len([s for s in sections if s['status']=='current'])} current, "
-          f"{len([s for s in sections if s['status']=='archived'])} archived)", file=sys.stderr)
+    # Build index: embed and upload sections to Supabase (once)
+    print("Loading knowledge base and uploading to Supabase...", file=sys.stderr)
+    sections = load_sections()
+    count = build_index(sections)
+    print(f"Uploaded {count} sections to Supabase", file=sys.stderr)
 
     caller = (lambda t, ctx: a.mock) if a.mock is not None else None
-    result = triage_rag(ticket, sections, caller=caller)
+    result = triage_rag(ticket, caller=caller)
     print(json.dumps(result, indent=2, ensure_ascii=False))

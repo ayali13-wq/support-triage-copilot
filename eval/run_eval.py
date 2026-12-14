@@ -25,10 +25,11 @@ def load_cases():
 def run_eval():
     cases = load_cases()
 
-    # Build RAG index once (calls embeddings API)
-    print("Building RAG index...", file=sys.stderr)
-    sections = build_index(load_sections())
-    print(f"Indexed {len(sections)} sections", file=sys.stderr)
+    # Upload sections to Supabase (calls embeddings API)
+    print("Uploading sections to Supabase...", file=sys.stderr)
+    sections = load_sections()
+    count = build_index(sections)
+    print(f"Uploaded {count} sections to Supabase", file=sys.stderr)
 
     rows = []
     baseline_times = []
@@ -66,7 +67,7 @@ def run_eval():
         # --- RAG ---
         print(f"{cid} rag...", file=sys.stderr, end=" ")
         t0 = time.time()
-        r_result = triage_rag(ticket, sections)
+        r_result = triage_rag(ticket)
         r_ms = int((time.time() - t0) * 1000)
         rag_times.append(r_ms)
         print(f"{r_ms}ms -> {r_result['status']}", file=sys.stderr)
