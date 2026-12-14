@@ -1,0 +1,285 @@
+"""Temporal workflow for support triage with human-in-the-loop approval."""
+import asyncio
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+from typing import Optional
+
+from temporalio import workflow, activity
+
+# Ensure triage/ is on sys.path for activity imports
+_triage_dir = str(Path(__file__).resolve().parent)
+if _triage_dir not in sys.path:
+    sys.path.insert(0, _triage_dir)
+
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
+RAG_SYSTEM_PROMPT = """You are a support triage assistant for a software company.
+You will receive a customer ticket, relevant support document sections, and optionally account information.
+
+Return ONLY a JSON object with these keys:
+- status: one of "recommend" (you can give a next step), "needs_info" (a specific detail is missing), "escalate" (needs investigation)
+- summary: one or two sentences describing the issue
+- evidence_ids: list of section IDs from the provided documents that support your answer (e.g. ["EXP-01#format-entitlement"]). Only cite IDs that appear in the provided sections.
+- next_action: what the support engineer should do or share (required for recommend and escalate)
+- question: the specific question to ask the customer (required for needs_info)
+
+Rules:
+- Only cite section IDs that were provided to you. Do not invent IDs.
+- If the provided sections do not contain enough information, set status to "needs_info" or "escalate" as appropriate.
+- If account lookup failed or the account was not found, ask for clarification.
+- IMPORTANT: If you need to ask the customer a question before you can diagnose the issue (e.g. missing details like identity provider, error message, account ID), set status to "needs_info" and put the question in the "question" field. Do NOT use "recommend" with a next_action that asks the customer a question.
+- Use the CURRENT policy. Ignore archived documents.
+Output JSON only, no extra text."""
+
+
+# ---------------------------------------------------------------------------
+# Data classes
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TriageInput:
+    case_id: str
+    ticket: str
+
+
+@dataclass
+class ApprovalSignal:
+    approved: bool
+    reviewer: str = ""
+    note: str = ""
+
+
+@dataclass
+class AgentQuestion:
+    question: str
+    request_id: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Activities (run outside the workflow sandbox — can import anything)
+# ---------------------------------------------------------------------------
+
+@activity.defn
+async def activity_lookup_account(account_id: str) -> dict:
+    from mcp_server import lookup_account, format_account_context, AccountNotFoundError, AccountTimeoutError
+    try:
+        account = lookup_account(account_id)
+        return {"outcome": "found", "context": format_account_context(account)}
+    except AccountNotFoundError:
+        return {"outcome": "not_found", "context": f"{account_id} was NOT FOUND."}
+    except AccountTimeoutError:
+        return {"outcome": "timeout", "context": f"Timeout looking up {account_id}."}
+
+
+@activity.defn
+async def activity_retrieve_sections(query: str) -> list:
+    from rag import embed_texts
+    from supabase import create_client
+    q_vec = embed_texts([query])[0]
+    sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    result = sb.rpc("match_sections", {
+        "query_embedding": q_vec,
+        "match_count": 3,
+        "filter_status": "current",
+    }).execute()
+    return [
+        {"id": r["id"], "doc_id": r["doc_id"], "status": r["status"],
+         "title": r["title"], "text": r["body"]}
+        for r in result.data
+    ]
+
+
+@activity.defn
+async def activity_call_model(ticket: str, context_text: str) -> str:
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    user_message = f"Ticket:\n{ticket}\n\n---\nRelevant support documents:\n{context_text}"
+    resp = client.models.generate_content(
+        model=MODEL,
+        contents=user_message,
+        config=types.GenerateContentConfig(
+            system_instruction=RAG_SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            temperature=0,
+        ),
+    )
+    return resp.text or ""
+
+
+@activity.defn
+async def activity_validate_result(raw: str) -> dict:
+    from schema import validate, parse_json, ValidationError
+    try:
+        result = validate(parse_json(raw))
+        return {"ok": True, "result": result}
+    except ValidationError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@activity.defn
+async def activity_answer_question(question: str) -> dict:
+    from rag import embed_texts
+    from supabase import create_client
+    q_vec = embed_texts([question])[0]
+    sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    result = sb.rpc("match_sections", {
+        "query_embedding": q_vec,
+        "match_count": 3,
+        "filter_status": "current",
+    }).execute()
+
+    sections = [{"id": r["id"], "title": r["title"], "text": r["body"]} for r in result.data]
+    evidence_ids = [s["id"] for s in sections]
+    parts = [f"[{s['id']}] {s['title']}\n{s['text']}" for s in sections]
+    context = "\n\n---\n\n".join(parts)
+
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    resp = client.models.generate_content(
+        model=MODEL,
+        contents=f"Question: {question}\n\nRelevant documents:\n{context}",
+        config=types.GenerateContentConfig(
+            system_instruction="You are a support assistant. Answer the question using ONLY the provided documents. Be concise. Cite section IDs in brackets like [EXP-01#format-entitlement]. Answer in the same language as the question.",
+            temperature=0,
+        ),
+    )
+    return {"answer": resp.text or "", "evidence_ids": evidence_ids}
+
+
+# ---------------------------------------------------------------------------
+# Workflow (deterministic — no I/O, no imports beyond temporalio)
+# ---------------------------------------------------------------------------
+
+@workflow.defn(sandboxed=False)
+class TriageWorkflow:
+    def __init__(self):
+        self.logs: list[dict] = []
+        self.approval_signal: Optional[ApprovalSignal] = None
+        self.result: Optional[dict] = None
+        self.agent_answers: list[dict] = []
+        self.status = "started"
+
+    def _log(self, step: str, status: str, detail: str = ""):
+        self.logs.append({"step": step, "status": status, "detail": detail})
+
+    @workflow.run
+    async def run(self, input: TriageInput) -> dict:
+        self.status = "processing"
+        self._log("start", "ok", f"Case {input.case_id} received")
+
+        # 1. Account lookup
+        match = re.search(r"\b(A\d{3,})\b", input.ticket)
+        account_id = match.group(1) if match else None
+        account_context = ""
+
+        if account_id:
+            self._log("account_lookup", "running", f"Looking up {account_id}")
+            acct_result = await workflow.execute_activity(
+                activity_lookup_account,
+                account_id,
+                start_to_close_timeout=timedelta(seconds=30),
+            )
+            account_context = f"\n\nAccount information:\n{acct_result['context']}"
+            self._log("account_lookup", acct_result["outcome"], acct_result["context"])
+        else:
+            self._log("account_lookup", "skipped", "No account ID in ticket")
+
+        # 2. RAG retrieval from Supabase
+        self._log("retrieval", "running", "Searching knowledge base")
+        sections = await workflow.execute_activity(
+            activity_retrieve_sections,
+            input.ticket,
+            start_to_close_timeout=timedelta(seconds=60),
+        )
+        retrieved_ids = [s["id"] for s in sections]
+        parts = [f"[{s['id']}] {s['title']}\n{s['text']}" for s in sections]
+        context_text = "\n\n---\n\n".join(parts) + account_context
+        self._log("retrieval", "ok", f"Retrieved {len(sections)} sections: {', '.join(retrieved_ids)}")
+
+        # 3. Model call
+        self._log("model_call", "running", "Calling Gemini")
+        raw = await workflow.execute_activity(
+            activity_call_model,
+            args=[input.ticket, context_text],
+            start_to_close_timeout=timedelta(seconds=60),
+        )
+
+        # 4. Validate result (in activity to avoid sandbox issues)
+        validated = await workflow.execute_activity(
+            activity_validate_result,
+            raw,
+            start_to_close_timeout=timedelta(seconds=10),
+        )
+
+        if not validated["ok"]:
+            self._log("model_call", "error", validated["error"])
+            self.result = {"status": "escalate", "summary": "Model output invalid", "error": validated["error"]}
+            self.status = "failed"
+            return self.result
+
+        triage_result = validated["result"]
+        cited = triage_result.get("evidence_ids", [])
+        triage_result["evidence_ids"] = [eid for eid in cited if eid in retrieved_ids]
+        triage_result["_retrieved_ids"] = sorted(retrieved_ids)
+        self._log("model_call", "ok", f"Status: {triage_result['status']}")
+        self.result = triage_result
+
+        # 5. If escalate → wait for human approval signal
+        if triage_result["status"] == "escalate":
+            self.status = "waiting_approval"
+            self._log("approval", "waiting", "Escalation requires human approval")
+
+            await workflow.wait_condition(lambda: self.approval_signal is not None)
+
+            if self.approval_signal.approved:
+                self._log("approval", "approved", f"By {self.approval_signal.reviewer}: {self.approval_signal.note}")
+                triage_result["_approval"] = "approved"
+            else:
+                self._log("approval", "rejected", f"By {self.approval_signal.reviewer}: {self.approval_signal.note}")
+                triage_result["_approval"] = "rejected"
+        else:
+            self._log("approval", "skipped", f"Status is {triage_result['status']}, no approval needed")
+
+        self.status = "completed"
+        self._log("done", "ok", f"Final status: {triage_result['status']}")
+        return triage_result
+
+    @workflow.signal
+    async def approve(self, signal: ApprovalSignal):
+        self.approval_signal = signal
+
+    @workflow.signal
+    async def ask_agent(self, question: AgentQuestion):
+        result = await workflow.execute_activity(
+            activity_answer_question,
+            question.question,
+            start_to_close_timeout=timedelta(seconds=60),
+        )
+        self.agent_answers.append({
+            "answer": result["answer"],
+            "evidence_ids": result["evidence_ids"],
+            "request_id": question.request_id,
+        })
+
+    @workflow.query
+    def get_logs(self) -> list:
+        return self.logs
+
+    @workflow.query
+    def get_status(self) -> str:
+        return self.status
+
+    @workflow.query
+    def get_result(self) -> Optional[dict]:
+        return self.result
+
+    @workflow.query
+    def get_agent_answers(self) -> list:
+        return self.agent_answers
