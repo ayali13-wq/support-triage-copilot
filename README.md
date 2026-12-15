@@ -95,6 +95,16 @@ python eval/run_eval.py --before-fix --skip-upload   # RAG prompt without the D5
 python eval/run_eval.py --skip-upload                # with the fix -> results.csv, summary.md
 ```
 
+**Unseen cases (Lab 2):** paste one ticket per line into `eval/unseen-cases.txt`, then
+
+```bash
+python eval/run_eval.py --cases eval/unseen-cases.txt --name unseen --skip-upload
+```
+
+This writes `eval/results_unseen.csv` and `eval/summary_unseen.md` with both versions' status and the RAG
+citations per case. A `.json` file in the development-cases format also works; with `expected` answers
+it scores them like the development cases.
+
 ### Account lookup through MCP
 
 The app looks up accounts through a real MCP server ([triage/mcp_server.py](triage/mcp_server.py)), started over
@@ -156,16 +166,21 @@ Set `TEMPORAL_ADDRESS` if the server is not on `localhost:7233`.
 
 ## Demo commands (3-minute walkthrough)
 
+Before the demo: Docker Desktop is running with the `temporal-dev` container, the worker runs in one
+terminal (`python triage/worker.py`) and the UI in another (`streamlit run triage/streamlit_app.py`).
+
 ```bash
-# 1. Grounded recommendation (D1: account on Starter, lost exports)
+# 1. Grounded result (D1): Starter plan, no scheduled exports -> recommend, cites EXP-01#format-entitlement
 python triage/app.py --case D1
 
-# 2. Failure example (D5): before the fix, then after
+# 2. A failure and its fix (D5): recommend before the fix, needs_info after
 python triage/app.py --case D5 --before-fix
 python triage/app.py --case D5
 
-# 3. Approval step (D3: escalation draft)
-python triage/app.py --case D3
+# 3. Approval step (D3): in the UI (http://localhost:8501) pick D3 and Start triage. The draft waits
+#    under "Waiting for approval" with title, summary, reason, evidence and account; the tracker
+#    stays at 0 tickets until you click Approve, then shows 1. Approving again does not add a second.
+#    The approve Signal is visible in the Temporal UI (http://localhost:8233), Event History.
 python tests/test_approval.py
 ```
 

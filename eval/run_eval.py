@@ -18,6 +18,10 @@ Usage:
   python eval/run_eval.py --before-fix    -> RAG without the D5 prompt rule:
                                              eval/results_before_fix.csv, eval/summary_before_fix.md
   python eval/run_eval.py --skip-upload   -> reuse the sections already in Supabase
+  python eval/run_eval.py --cases eval/unseen-cases.txt --name unseen
+                                          -> new cases: a .json file in the development-cases format
+                                             (`expected` optional) or a .txt file with one ticket per
+                                             line (ids U1, U2, ...); writes results_unseen.csv, summary_unseen.md
 The `expected` answers stay in this runner; the app only sees the ticket text.
 """
 import argparse
@@ -95,13 +99,23 @@ def judge_claims(ticket, inputs, result):
         return "error", f"judge failed: {type(e).__name__}: {str(e)[:80]}"
 
 
-def load_cases():
-    with open(CASES_FILE, encoding="utf-8") as f:
-        return json.load(f)
+def load_cases(path=CASES_FILE):
+    """Cases from a JSON file (development-cases format) or a text file with one ticket per line."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix.lower() == ".json":
+        cases = json.loads(text)
+    else:
+        tickets = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+        cases = [{"id": f"U{i}", "ticket": t} for i, t in enumerate(tickets, 1)]
+    for i, case in enumerate(cases, 1):
+        case.setdefault("id", f"U{i}")
+        case.setdefault("expected", {})
+    return cases
 
 
-def run_eval(before_fix=False, skip_upload=False, judge=judge_claims):
-    suffix = "_before_fix" if before_fix else ""
+def run_eval(before_fix=False, skip_upload=False, judge=judge_claims, cases_file=CASES_FILE, name=""):
+    suffix = ("_" + name if name else "") + ("_before_fix" if before_fix else "")
     out_csv = EVAL_DIR / f"results{suffix}.csv"
     out_summary = EVAL_DIR / f"summary{suffix}.md"
 
@@ -111,8 +125,9 @@ def run_eval(before_fix=False, skip_upload=False, judge=judge_claims):
         print(f"Uploaded {build_index(load_sections())} sections", file=sys.stderr)
 
     rows, times = [], {"baseline": [], "rag": []}
-    for case in load_cases():
+    for case in load_cases(cases_file):
         cid, ticket, expected = case["id"], case["ticket"], case["expected"]
+        has_expected = "status" in expected
         exp_evidence = expected.get("evidence_ids", [])
 
         # Shared account lookup: the same context goes to both versions.
@@ -159,16 +174,17 @@ def run_eval(before_fix=False, skip_upload=False, judge=judge_claims):
             rows.append({
                 "case_id": cid,
                 "variant": variant,
-                "expected_status": expected["status"],
+                "expected_status": expected.get("status", ""),
                 "actual_status": result["status"],
                 "routing_correct": "error" if api_failed
-                                   else ("yes" if result["status"] == expected["status"] else "no"),
+                                   else ("n/a" if not has_expected
+                                         else ("yes" if result["status"] == expected["status"] else "no")),
                 "expected_evidence_ids": " ".join(exp_evidence),
                 "retrieved_ids": " ".join(retrieved),
                 "citation_ids": " ".join(result.get("evidence_ids", [])),
                 "supporting_evidence": verdict,
                 "expected_in_retrieved": ("yes" if all(e in retrieved for e in exp_evidence) else "no")
-                                         if variant == "rag" else "",
+                                         if variant == "rag" and exp_evidence else "",
                 "latency_ms": ms,
                 "notes": "; ".join(x for x in (account_note, reason, (result.get("error") or "")[:120]) if x),
             })
@@ -199,7 +215,11 @@ def summarize(rows, times, before_fix):
     def scored(variant):  # runs whose model call worked
         return sum(1 for r in rows if r["variant"] == variant and r["routing_correct"] != "error")
 
+    def with_expected(variant):  # scored runs that have an expected status
+        return sum(1 for r in rows if r["variant"] == variant and r["routing_correct"] in ("yes", "no"))
+
     nb, nr = scored("baseline"), scored("rag")
+    eb, er = with_expected("baseline"), with_expected("rag")
     lines = [
         f"# Evaluation summary{' (RAG before the D5 fix)' if before_fix else ''}",
         "",
@@ -207,10 +227,12 @@ def summarize(rows, times, before_fix):
         "",
         "| | Baseline | RAG |",
         "|---|---|---|",
-        f"| Correct status | {count('baseline', 'routing_correct')}/{nb} | {count('rag', 'routing_correct')}/{nr} |",
+        f"| Correct status | {count('baseline', 'routing_correct')}/{eb} | {count('rag', 'routing_correct')}/{er} |"
+        if eb or er else "| Correct status | n/a (no expected answers) | n/a |",
         f"| Claims supported by inputs (yes) | {count('baseline', 'supporting_evidence')}/{nb} "
         f"| {count('rag', 'supporting_evidence')}/{nr} |",
-        f"| Expected evidence in top 3 retrieved | n/a | {count('rag', 'expected_in_retrieved')}/{nr} |",
+        f"| Expected evidence in top 3 retrieved | n/a | {count('rag', 'expected_in_retrieved')}/"
+        f"{sum(1 for r in rows if r['variant'] == 'rag' and r['expected_in_retrieved'])} |",
         f"| Median latency | {median(times['baseline'])} | {median(times['rag'])} |",
         f"| Runs that failed (API errors, not counted) | {count('baseline', 'routing_correct', 'error')} "
         f"| {count('rag', 'routing_correct', 'error')} |",
@@ -219,7 +241,17 @@ def summarize(rows, times, before_fix):
                                       f"{r['expected_status']})" for r in rows if r["routing_correct"] == "no")
                             or "none"),
         "",
+        "| Case | Baseline status | RAG status | RAG citations |",
+        "|---|---|---|---|",
     ]
+    by_case = {}
+    for r in rows:
+        by_case.setdefault(r["case_id"], {})[r["variant"]] = r
+    for cid, v in by_case.items():
+        b, g = v.get("baseline", {}), v.get("rag", {})
+        lines.append(f"| {cid} | {b.get('actual_status', '')} | {g.get('actual_status', '')} "
+                     f"| {g.get('citation_ids', '') or '-'} |")
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -227,5 +259,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--before-fix", action="store_true", help="RAG without the D5 prompt rule")
     p.add_argument("--skip-upload", action="store_true", help="reuse sections already in Supabase")
+    p.add_argument("--cases", default=str(CASES_FILE), help="cases file: .json or .txt (one ticket per line)")
+    p.add_argument("--name", default="", help="suffix for the output files, e.g. unseen")
     a = p.parse_args()
-    run_eval(before_fix=a.before_fix, skip_upload=a.skip_upload)
+    run_eval(before_fix=a.before_fix, skip_upload=a.skip_upload, cases_file=a.cases, name=a.name)

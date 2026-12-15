@@ -1,0 +1,3 @@
+# Unseen cases for Lab 2: paste one ticket per line below (lines starting with # are ignored).
+# Run:  python eval/run_eval.py --cases eval/unseen-cases.txt --name unseen --skip-upload
+# Output: eval/results_unseen.csv and eval/summary_unseen.md (ids U1, U2, U3 in order).
