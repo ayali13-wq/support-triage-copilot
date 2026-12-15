@@ -1,4 +1,8 @@
-"""Baseline triage: ticket text -> model -> validated result. No retrieval, no account lookup."""
+"""Baseline triage: ticket text (+ account lookup context) -> model -> validated result. No retrieval.
+
+The baseline gets the same account lookup context as the RAG version, so the evaluation
+compares only the effect of document retrieval.
+"""
 import argparse
 import json
 import os
@@ -11,7 +15,7 @@ DATA = Path(__file__).resolve().parent.parent / "data"
 STATUSES = {"recommend", "needs_info", "escalate"}
 
 SYSTEM_PROMPT = """You are a support triage assistant for a software company.
-Given one customer ticket, return ONLY a JSON object with these keys:
+Given one customer ticket (and account information from a lookup, when available), return ONLY a JSON object with these keys:
 - status: one of "recommend" (you can give a next step), "needs_info" (a specific detail is missing), "escalate" (needs investigation)
 - summary: one or two sentences describing the issue
 - evidence_ids: list of document section IDs you rely on (use [] if you have none)
@@ -61,13 +65,20 @@ def parse_json(text):
         raise ValidationError(f"output is not valid JSON: {e}")
 
 
-def call_model(ticket):
+def build_message(ticket, account_context=""):
+    message = f"Ticket:\n{ticket}"
+    if account_context:
+        message += f"\n\n---\n{account_context}"
+    return message
+
+
+def call_model(ticket, account_context=""):
     from google import genai  # imported lazily so tests work without the package
     from google.genai import types
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     resp = client.models.generate_content(
         model=MODEL,
-        contents=f"Ticket:\n{ticket}",
+        contents=build_message(ticket, account_context),
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
             response_mime_type="application/json",
@@ -77,12 +88,15 @@ def call_model(ticket):
     return resp.text or ""
 
 
-def triage(ticket, caller=call_model, retries=1):
-    """Return a validated result. On repeated invalid output, fall back to a safe needs_info."""
+def triage(ticket, caller=call_model, retries=1, account_context=""):
+    """Return a validated result. On repeated invalid output, fall back to a safe needs_info.
+
+    account_context: text from mcp_client.account_context_for(ticket)["context"], or "".
+    """
     last_error = None
     for _ in range(retries + 1):
         try:
-            raw = caller(ticket)
+            raw = caller(ticket, account_context)
         except Exception as e:  # API errors (wrong model, bad key, rate limit, network): don't crash
             last_error = f"model call failed: {type(e).__name__}: {str(e)[:300]}"
             continue
@@ -116,5 +130,7 @@ if __name__ == "__main__":
     p.add_argument("--mock", help="use this raw string instead of calling the model (for testing)")
     a = p.parse_args()
     ticket = a.ticket or (load_ticket(a.case, a.cases_file) if a.case else sys.exit("give --ticket or --case"))
-    caller = (lambda t: a.mock) if a.mock is not None else call_model
-    print(json.dumps(triage(ticket, caller), indent=2, ensure_ascii=False))
+    caller = (lambda t, ctx: a.mock) if a.mock is not None else call_model
+    from mcp_client import account_context_for  # same MCP lookup as the RAG version
+    account = account_context_for(ticket)
+    print(json.dumps(triage(ticket, caller, account_context=account["context"]), indent=2, ensure_ascii=False))

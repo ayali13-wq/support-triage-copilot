@@ -14,6 +14,7 @@ so both paths give the model the same account context.
 import asyncio
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -83,6 +84,26 @@ async def lookup_account_mcp(account_id, timeout=LOOKUP_TIMEOUT_SECONDS):
 def lookup_account_sync(account_id, timeout=LOOKUP_TIMEOUT_SECONDS):
     """Blocking wrapper for code that is not async (the CLI and the evaluation runner)."""
     return asyncio.run(lookup_account_mcp(account_id, timeout))
+
+
+def extract_account_id(ticket):
+    """Find an account ID such as A104 in the ticket text, or None."""
+    match = re.search(r"\b(A\d{3,})\b", ticket)
+    return match.group(1) if match else None
+
+
+def account_context_for(ticket):
+    """Account lookup step shared by the baseline and RAG, so both get the same context.
+
+    Returns {"account_id", "outcome", "context"}; outcome and context are None/"" when
+    the ticket has no account ID. `context` is the text block added to the model prompt.
+    """
+    account_id = extract_account_id(ticket)
+    if not account_id:
+        return {"account_id": None, "outcome": None, "context": ""}
+    lookup = lookup_account_sync(account_id)
+    return {"account_id": account_id, "outcome": lookup["outcome"],
+            "context": f"Account information:\n{lookup['context']}"}
 
 
 if __name__ == "__main__":

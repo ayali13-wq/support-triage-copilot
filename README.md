@@ -82,7 +82,18 @@ Expected output: 11 passed, 0 failed.
 python eval/run_eval.py
 ```
 
-Runs all 8 cases through both versions. Saves results to `eval/results.csv` and prints a summary with correct counts and median latency.
+Runs all 8 cases through both versions with the same model, output schema and account lookup context
+(the MCP lookup runs once per case and both versions get its result). For each run it records whether the
+status is correct, whether the answer's claims are supported by the inputs the model received (judged by the
+same model, reason in `notes`), and the latency; for RAG also the retrieved and cited sections and whether
+the expected sections were in the top 3. Writes `eval/results.csv` and `eval/summary.md` (counts and median latency).
+
+**Failure diagnosis, before and after (D5):**
+
+```bash
+python eval/run_eval.py --before-fix --skip-upload   # RAG prompt without the D5 rule -> results_before_fix.csv, summary_before_fix.md
+python eval/run_eval.py --skip-upload                # with the fix -> results.csv, summary.md
+```
 
 ### Account lookup through MCP
 
@@ -149,8 +160,9 @@ Set `TEMPORAL_ADDRESS` if the server is not on `localhost:7233`.
 # 1. Grounded recommendation (D1: account on Starter, lost exports)
 python triage/app.py --case D1
 
-# 2. Failure example (D5 before fix: returns recommend instead of needs_info)
-#    See ENGINEERING_NOTE.md for the before/after analysis
+# 2. Failure example (D5): before the fix, then after
+python triage/app.py --case D5 --before-fix
+python triage/app.py --case D5
 
 # 3. Approval step (D3: escalation draft)
 python triage/app.py --case D3

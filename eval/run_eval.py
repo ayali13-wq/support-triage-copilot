@@ -1,20 +1,98 @@
-"""Evaluation runner: run all 8 cases through baseline and RAG, fill the CSV."""
+"""Evaluation runner: run all 8 cases through the baseline and RAG, fill the CSV.
+
+For each case:
+  1. The account lookup (MCP) runs once; the baseline and RAG get the same account context.
+  2. Baseline: ticket + account context -> model.  RAG: + top-3 retrieved sections.
+  3. Both answers are scored on:
+     - routing_correct       status equals the expected status
+     - supporting_evidence   are the answer's claims supported by the inputs the model got?
+                             (yes / partial / no, judged by the same model; reason in notes)
+     - expected_in_retrieved RAG only: did the expected sections appear in the top 3?
+     - latency_ms            account lookup + that version's own pipeline (judge excluded)
+  Rate-limited calls (429 / 503) are retried after a pause. A run whose model call still
+  fails is marked routing_correct=error and left out of the counts, so an API failure is
+  never scored as an answer (the app's fallback answer is needs_info, which could look right).
+
+Usage:
+  python eval/run_eval.py                 -> eval/results.csv, eval/summary.md
+  python eval/run_eval.py --before-fix    -> RAG without the D5 prompt rule:
+                                             eval/results_before_fix.csv, eval/summary_before_fix.md
+  python eval/run_eval.py --skip-upload   -> reuse the sections already in Supabase
+The `expected` answers stay in this runner; the app only sees the ticket text.
+"""
+import argparse
 import csv
 import json
 import os
+import statistics
 import sys
 import time
 from pathlib import Path
 
-# Add triage/ to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "triage"))
 
-from baseline import triage as baseline_triage, load_ticket, DATA
-from app import triage_rag
-from rag import load_sections, build_index
+from baseline import triage as baseline_triage, DATA, MODEL  # noqa: E402
+from app import triage_rag  # noqa: E402
+from mcp_client import account_context_for  # noqa: E402
+from schema import parse_json  # noqa: E402
 
 CASES_FILE = DATA / "eval" / "development-cases.json"
-OUTPUT_CSV = Path(__file__).resolve().parent / "results.csv"
+EVAL_DIR = Path(__file__).resolve().parent
+
+FIELDS = ["case_id", "variant", "expected_status", "actual_status", "routing_correct",
+          "expected_evidence_ids", "retrieved_ids", "citation_ids", "supporting_evidence",
+          "expected_in_retrieved", "latency_ms", "notes"]
+
+JUDGE_PROMPT = """You check whether a support triage answer is supported by its inputs.
+You get INPUTS (the customer ticket plus everything else the assistant was given) and the ANSWER.
+Decide whether the factual claims in the answer's summary, next_action and question
+(policies, plan rules, time thresholds, account details, causes) are stated in or follow
+directly from the INPUTS. Restating the ticket is supported. Asking the customer for a
+missing detail makes no factual claim. General advice not found in the inputs is unsupported.
+Return ONLY JSON: {"verdict": "yes" | "partial" | "no", "reason": "<one short sentence>"}
+- yes: every factual claim is supported
+- partial: the main claim is supported but some detail is not
+- no: the main claim is not supported by the inputs"""
+
+
+RATE_LIMIT_MARKERS = ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE", "ServerError")
+RETRY_WAITS = (20, 40, 60)  # seconds between attempts when the API is busy or rate-limited
+
+
+def is_api_failure(text):
+    return any(m in (text or "") for m in RATE_LIMIT_MARKERS)
+
+
+def with_retries(call, failed, label):
+    """Run call(); while failed(result) says the API was busy, wait and try again."""
+    result = call()
+    for wait in RETRY_WAITS:
+        if not failed(result):
+            break
+        print(f"   {label}: API busy or rate-limited, waiting {wait}s and retrying", file=sys.stderr)
+        time.sleep(wait)
+        result = call()
+    return result
+
+
+def judge_claims(ticket, inputs, result):
+    """Ask the model whether the answer's claims are supported by what it was given."""
+    from google import genai
+    from google.genai import types
+    answer = {k: result.get(k) for k in ("status", "summary", "next_action", "question", "evidence_ids")}
+    message = f"INPUTS:\nTicket:\n{ticket}\n\n{inputs or '(no other inputs)'}\n\nANSWER:\n{json.dumps(answer, ensure_ascii=False)}"
+    try:
+        client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        resp = client.models.generate_content(
+            model=MODEL, contents=message,
+            config=types.GenerateContentConfig(system_instruction=JUDGE_PROMPT,
+                                               response_mime_type="application/json", temperature=0),
+        )
+        data = parse_json(resp.text or "")
+        verdict = str(data.get("verdict", "")).lower()
+        return (verdict if verdict in ("yes", "partial", "no") else "error"), str(data.get("reason", ""))
+    except Exception as e:  # keep the run going; the row shows the judge failed
+        return "error", f"judge failed: {type(e).__name__}: {str(e)[:80]}"
 
 
 def load_cases():
@@ -22,96 +100,132 @@ def load_cases():
         return json.load(f)
 
 
-def run_eval():
-    cases = load_cases()
+def run_eval(before_fix=False, skip_upload=False, judge=judge_claims):
+    suffix = "_before_fix" if before_fix else ""
+    out_csv = EVAL_DIR / f"results{suffix}.csv"
+    out_summary = EVAL_DIR / f"summary{suffix}.md"
 
-    # Upload sections to Supabase (calls embeddings API)
-    print("Uploading sections to Supabase...", file=sys.stderr)
-    sections = load_sections()
-    count = build_index(sections)
-    print(f"Uploaded {count} sections to Supabase", file=sys.stderr)
+    if not skip_upload:
+        from rag import load_sections, build_index
+        print("Uploading sections to Supabase...", file=sys.stderr)
+        print(f"Uploaded {build_index(load_sections())} sections", file=sys.stderr)
 
-    rows = []
-    baseline_times = []
-    rag_times = []
-
-    for case in cases:
-        cid = case["id"]
-        ticket = case["ticket"]
-        expected = case["expected"]
-        exp_status = expected["status"]
+    rows, times = [], {"baseline": [], "rag": []}
+    for case in load_cases():
+        cid, ticket, expected = case["id"], case["ticket"], case["expected"]
         exp_evidence = expected.get("evidence_ids", [])
 
-        # --- Baseline ---
-        print(f"{cid} baseline...", file=sys.stderr, end=" ")
+        # Shared account lookup: the same context goes to both versions.
         t0 = time.time()
-        b_result = baseline_triage(ticket)
-        b_ms = int((time.time() - t0) * 1000)
-        baseline_times.append(b_ms)
-        print(f"{b_ms}ms -> {b_result['status']}", file=sys.stderr)
+        account = account_context_for(ticket)
+        lookup_ms = int((time.time() - t0) * 1000)
+        account_note = f"account {account['account_id']}: {account['outcome']}" if account["account_id"] else ""
 
-        rows.append({
-            "case_id": cid,
-            "variant": "baseline",
-            "expected_status": exp_status,
-            "actual_status": b_result["status"],
-            "routing_correct": "yes" if b_result["status"] == exp_status else "no",
-            "expected_evidence_ids": " ".join(exp_evidence),
-            "retrieved_ids": "",
-            "citation_ids": " ".join(b_result.get("evidence_ids", [])),
-            "supporting_evidence": "",  # baseline has no retrieval
-            "latency_ms": b_ms,
-            "notes": "",
-        })
+        def model_failed(r):
+            return is_api_failure(r.get("error"))
 
-        # --- RAG ---
-        print(f"{cid} rag...", file=sys.stderr, end=" ")
-        t0 = time.time()
-        r_result = triage_rag(ticket)
-        r_ms = int((time.time() - t0) * 1000)
-        rag_times.append(r_ms)
-        print(f"{r_ms}ms -> {r_result['status']}", file=sys.stderr)
+        def timed(call):
+            # Latency of the attempt that counted (waits between retries are not included).
+            def run():
+                t0 = time.time()
+                r = call()
+                r["_ms"] = lookup_ms + int((time.time() - t0) * 1000)
+                return r
+            return run
 
-        retrieved = r_result.get("_retrieved_ids", [])
-        cited = r_result.get("evidence_ids", [])
-        # Check if expected evidence appeared in retrieved sections
-        exp_in_retrieved = all(e in retrieved for e in exp_evidence)
+        runs = {
+            "baseline": with_retries(
+                timed(lambda: baseline_triage(ticket, account_context=account["context"])),
+                model_failed, f"{cid} baseline"),
+            "rag": with_retries(
+                timed(lambda: triage_rag(ticket, account=account, with_d5_fix=not before_fix)),
+                model_failed, f"{cid} rag"),
+        }
 
-        rows.append({
-            "case_id": cid,
-            "variant": "rag",
-            "expected_status": exp_status,
-            "actual_status": r_result["status"],
-            "routing_correct": "yes" if r_result["status"] == exp_status else "no",
-            "expected_evidence_ids": " ".join(exp_evidence),
-            "retrieved_ids": " ".join(retrieved),
-            "citation_ids": " ".join(cited),
-            "supporting_evidence": "yes" if exp_in_retrieved else "no",
-            "latency_ms": r_ms,
-            "notes": "",
-        })
+        for variant in ("baseline", "rag"):
+            result = runs[variant]
+            ms = result.pop("_ms")
+            api_failed = model_failed(result)
+            if not api_failed:
+                times[variant].append(ms)
+            inputs = result.get("_inputs") if variant == "rag" else account["context"]
+            if api_failed:
+                verdict, reason = "error", "not judged: the model call failed"
+            else:
+                verdict, reason = with_retries(lambda: judge(ticket, inputs, result),
+                                               lambda v: v[0] == "error" and is_api_failure(v[1]),
+                                               f"{cid} {variant} judge")
+            retrieved = result.get("_retrieved_ids", []) if variant == "rag" else []
+            rows.append({
+                "case_id": cid,
+                "variant": variant,
+                "expected_status": expected["status"],
+                "actual_status": result["status"],
+                "routing_correct": "error" if api_failed
+                                   else ("yes" if result["status"] == expected["status"] else "no"),
+                "expected_evidence_ids": " ".join(exp_evidence),
+                "retrieved_ids": " ".join(retrieved),
+                "citation_ids": " ".join(result.get("evidence_ids", [])),
+                "supporting_evidence": verdict,
+                "expected_in_retrieved": ("yes" if all(e in retrieved for e in exp_evidence) else "no")
+                                         if variant == "rag" else "",
+                "latency_ms": ms,
+                "notes": "; ".join(x for x in (account_note, reason, (result.get("error") or "")[:120]) if x),
+            })
+            print(f"{cid} {variant:8} {ms:5}ms -> {result['status']:10} claims supported: {verdict}",
+                  file=sys.stderr)
+        time.sleep(4)  # pace the requests to stay under the free-tier per-minute limit
 
-        # Small delay to avoid rate limiting
-        time.sleep(1)
-
-    # Write CSV
-    fieldnames = list(rows[0].keys())
-    with open(OUTPUT_CSV, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames)
+    with open(out_csv, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
         w.writeheader()
         w.writerows(rows)
 
-    # Summary
-    baseline_correct = sum(1 for r in rows if r["variant"] == "baseline" and r["routing_correct"] == "yes")
-    rag_correct = sum(1 for r in rows if r["variant"] == "rag" and r["routing_correct"] == "yes")
-    baseline_median = sorted(baseline_times)[len(baseline_times) // 2]
-    rag_median = sorted(rag_times)[len(rag_times) // 2]
+    summary = summarize(rows, times, before_fix)
+    out_summary.write_text(summary, encoding="utf-8")
+    print("\n" + summary, file=sys.stderr)
+    print(f"Saved {out_csv.name} and {out_summary.name}", file=sys.stderr)
+    return rows
 
-    print(f"\n{'=' * 50}", file=sys.stderr)
-    print(f"Baseline: {baseline_correct}/8 correct, median {baseline_median}ms", file=sys.stderr)
-    print(f"RAG:      {rag_correct}/8 correct, median {rag_median}ms", file=sys.stderr)
-    print(f"Results saved to {OUTPUT_CSV}", file=sys.stderr)
+
+def median(values):
+    return f"{statistics.median(values):.0f} ms" if values else "n/a"
+
+
+def summarize(rows, times, before_fix):
+    def count(variant, field, value="yes"):
+        return sum(1 for r in rows if r["variant"] == variant and r[field] == value)
+
+    def scored(variant):  # runs whose model call worked
+        return sum(1 for r in rows if r["variant"] == variant and r["routing_correct"] != "error")
+
+    nb, nr = scored("baseline"), scored("rag")
+    lines = [
+        f"# Evaluation summary{' (RAG before the D5 fix)' if before_fix else ''}",
+        "",
+        f"Model: `{MODEL}`. Same model, output schema and account lookup context for both versions.",
+        "",
+        "| | Baseline | RAG |",
+        "|---|---|---|",
+        f"| Correct status | {count('baseline', 'routing_correct')}/{nb} | {count('rag', 'routing_correct')}/{nr} |",
+        f"| Claims supported by inputs (yes) | {count('baseline', 'supporting_evidence')}/{nb} "
+        f"| {count('rag', 'supporting_evidence')}/{nr} |",
+        f"| Expected evidence in top 3 retrieved | n/a | {count('rag', 'expected_in_retrieved')}/{nr} |",
+        f"| Median latency | {median(times['baseline'])} | {median(times['rag'])} |",
+        f"| Runs that failed (API errors, not counted) | {count('baseline', 'routing_correct', 'error')} "
+        f"| {count('rag', 'routing_correct', 'error')} |",
+        "",
+        "Wrong status: " + (", ".join(f"{r['case_id']} {r['variant']} ({r['actual_status']}, expected "
+                                      f"{r['expected_status']})" for r in rows if r["routing_correct"] == "no")
+                            or "none"),
+        "",
+    ]
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
-    run_eval()
+    p = argparse.ArgumentParser()
+    p.add_argument("--before-fix", action="store_true", help="RAG without the D5 prompt rule")
+    p.add_argument("--skip-upload", action="store_true", help="reuse sections already in Supabase")
+    a = p.parse_args()
+    run_eval(before_fix=a.before_fix, skip_upload=a.skip_upload)

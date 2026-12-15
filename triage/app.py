@@ -2,13 +2,12 @@
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 from schema import ValidationError, validate, parse_json
 from rag import load_sections, build_index, retrieve, format_context, upsert_sections
-from mcp_client import lookup_account_sync
+from mcp_client import account_context_for, extract_account_id  # noqa: F401 (re-exported)
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -27,26 +26,24 @@ Rules:
 - Only cite section IDs that were provided to you. Do not invent IDs.
 - If the provided sections do not contain enough information, set status to "needs_info" or "escalate" as appropriate.
 - If account lookup failed or the account was not found, ask for clarification.
-- IMPORTANT: If you need to ask the customer a question before you can diagnose the issue (e.g. missing details like identity provider, error message, account ID), set status to "needs_info" and put the question in the "question" field. Do NOT use "recommend" with a next_action that asks the customer a question.
-- Use the CURRENT policy. Ignore archived documents.
+{needs_info_rule}- Use the CURRENT policy. Ignore archived documents.
 Output JSON only, no extra text."""
 
+# The one change made after diagnosing the D5 failure (see ENGINEERING_NOTE.md).
+# `--before-fix` in eval/run_eval.py drops it to reproduce the "before" run.
+D5_FIX_RULE = """- IMPORTANT: If you need to ask the customer a question before you can diagnose the issue (e.g. missing details like identity provider, error message, account ID), set status to "needs_info" and put the question in the "question" field. Do NOT use "recommend" with a next_action that asks the customer a question.
+"""
 
-# ---------------------------------------------------------------------------
-# Account ID extraction
-# ---------------------------------------------------------------------------
 
-def extract_account_id(ticket):
-    """Try to find an account ID (like A104, A207) in the ticket text."""
-    match = re.search(r"\b(A\d{3,})\b", ticket)
-    return match.group(1) if match else None
+def rag_system_prompt(with_d5_fix=True):
+    return RAG_SYSTEM_PROMPT.replace("{needs_info_rule}", D5_FIX_RULE if with_d5_fix else "")
 
 
 # ---------------------------------------------------------------------------
 # Model call
 # ---------------------------------------------------------------------------
 
-def call_model_with_context(ticket, context_text):
+def call_model_with_context(ticket, context_text, system_prompt=None):
     """Send the ticket + retrieved sections + account info to Gemini."""
     from google import genai
     from google.genai import types
@@ -56,7 +53,7 @@ def call_model_with_context(ticket, context_text):
         model=MODEL,
         contents=user_message,
         config=types.GenerateContentConfig(
-            system_instruction=RAG_SYSTEM_PROMPT,
+            system_instruction=system_prompt or rag_system_prompt(),
             response_mime_type="application/json",
             temperature=0,
         ),
@@ -81,21 +78,19 @@ def filter_citations(result, retrieved_ids):
 # Main triage flow
 # ---------------------------------------------------------------------------
 
-def triage_rag(ticket, caller=None, retries=1, query_vec=None):
-    """Full triage: account lookup -> retrieve from Supabase -> model -> validate -> filter.
+def triage_rag(ticket, caller=None, retries=1, query_vec=None, account=None, with_d5_fix=True):
+    """Full triage: account lookup (MCP) -> retrieve from Supabase -> model -> validate -> filter.
 
-    Pass query_vec to skip the embedding API call during testing.
+    account: a result of mcp_client.account_context_for(ticket). The evaluation runner
+             passes the same one to the baseline and to RAG; when omitted it is looked up here.
+    query_vec: pass to skip the embedding API call during testing.
+    with_d5_fix: False reproduces the prompt from before the D5 fix.
     """
-    # 1. Account lookup (if ticket mentions an account ID)
-    account_id = extract_account_id(ticket)
-    account_context = ""
-    account_outcome = None
-
-    if account_id:
-        # Read-only lookup through the MCP server (found / not_found / timeout / error).
-        lookup = lookup_account_sync(account_id)
-        account_outcome = lookup["outcome"]
-        account_context = f"\n\nAccount information:\n{lookup['context']}"
+    # 1. Account lookup through the MCP server (found / not_found / timeout / error)
+    if account is None:
+        account = account_context_for(ticket)
+    account_id, account_outcome = account["account_id"], account["outcome"]
+    account_context = f"\n\n{account['context']}" if account["context"] else ""
 
     # 2. Retrieve relevant sections from Supabase
     retrieved = retrieve(ticket, top_k=3, query_vec=query_vec)
@@ -104,7 +99,8 @@ def triage_rag(ticket, caller=None, retries=1, query_vec=None):
 
     # 3. Call model
     if caller is None:
-        caller = lambda t, ctx: call_model_with_context(t, ctx)
+        system_prompt = rag_system_prompt(with_d5_fix)
+        caller = lambda t, ctx: call_model_with_context(t, ctx, system_prompt)
 
     last_error = None
     for _ in range(retries + 1):
@@ -119,6 +115,7 @@ def triage_rag(ticket, caller=None, retries=1, query_vec=None):
             if removed:
                 result["_removed_citations"] = removed
             result["_retrieved_ids"] = sorted(retrieved_ids)
+            result["_inputs"] = context_text  # what the model saw besides the ticket (for evaluation)
             if account_id:
                 result["_account_lookup"] = {"account_id": account_id, "outcome": account_outcome}
             return result
@@ -133,6 +130,7 @@ def triage_rag(ticket, caller=None, retries=1, query_vec=None):
         "question": "Triage failed; a support engineer should review this ticket manually.",
         "error": last_error,
         "_retrieved_ids": sorted(retrieved_ids),
+        "_inputs": context_text,
     }
 
 
@@ -154,6 +152,7 @@ if __name__ == "__main__":
     p.add_argument("--case", help="case ID, e.g. D4")
     p.add_argument("--cases-file", default=str(DATA / "eval" / "development-cases.json"))
     p.add_argument("--mock", help="raw model output for testing (skips API call)")
+    p.add_argument("--before-fix", action="store_true", help="use the prompt from before the D5 fix")
     a = p.parse_args()
     ticket = a.ticket or (load_ticket(a.case, a.cases_file) if a.case else sys.exit("give --ticket or --case"))
 
@@ -164,5 +163,6 @@ if __name__ == "__main__":
     print(f"Uploaded {count} sections to Supabase", file=sys.stderr)
 
     caller = (lambda t, ctx: a.mock) if a.mock is not None else None
-    result = triage_rag(ticket, caller=caller)
+    result = triage_rag(ticket, caller=caller, with_d5_fix=not a.before_fix)
+    result.pop("_inputs", None)  # long; kept for the evaluation runner only
     print(json.dumps(result, indent=2, ensure_ascii=False))
