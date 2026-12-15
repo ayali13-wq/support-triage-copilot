@@ -8,10 +8,7 @@ from pathlib import Path
 
 from schema import ValidationError, validate, parse_json
 from rag import load_sections, build_index, retrieve, format_context, upsert_sections
-from mcp_server import (
-    lookup_account, format_account_context,
-    AccountNotFoundError, AccountTimeoutError,
-)
+from mcp_client import lookup_account_sync
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -95,16 +92,10 @@ def triage_rag(ticket, caller=None, retries=1, query_vec=None):
     account_outcome = None
 
     if account_id:
-        try:
-            account = lookup_account(account_id)
-            account_context = f"\n\nAccount information:\n{format_account_context(account)}"
-            account_outcome = "found"
-        except AccountNotFoundError:
-            account_context = f"\n\nAccount lookup: {account_id} was NOT FOUND. Ask the customer to confirm the account ID."
-            account_outcome = "not_found"
-        except AccountTimeoutError:
-            account_context = f"\n\nAccount lookup: service timed out for {account_id}. Proceed without account details."
-            account_outcome = "timeout"
+        # Read-only lookup through the MCP server (found / not_found / timeout / error).
+        lookup = lookup_account_sync(account_id)
+        account_outcome = lookup["outcome"]
+        account_context = f"\n\nAccount information:\n{lookup['context']}"
 
     # 2. Retrieve relevant sections from Supabase
     retrieved = retrieve(ticket, top_k=3, query_vec=query_vec)

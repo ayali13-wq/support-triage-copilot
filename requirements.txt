@@ -1,4 +1,5 @@
-﻿google-genai
+google-genai
 supabase
 temporalio
 streamlit
+mcp>=1.10,<2

@@ -31,14 +31,16 @@ export GEMINI_API_KEY="your-key"
 │   ├── schema.py           Output schema validation and JSON parsing
 │   ├── baseline.py         Baseline: ticket → model → validated result (no retrieval)
 │   ├── rag.py              Section parser, embeddings, retrieval
-│   ├── mcp_server.py       Read-only account lookup (MCP tool)
+│   ├── mcp_server.py       MCP server (stdio) with one read-only tool: lookup_account
+│   ├── mcp_client.py       MCP client: starts the server, calls the tool, handles timeout
 │   ├── tracker.py          Local ticket store (approval + idempotent save)
 │   └── app.py              Full RAG triage: lookup → retrieve → model → validate
 ├── eval/
 │   ├── run_eval.py         Runs all 8 cases through baseline and RAG, outputs CSV
 │   └── results.csv         Evaluation results (generated)
 ├── tests/
-│   └── test_approval.py    Approval tests: 0/1/0/1 checks
+│   ├── test_approval.py    Approval tests: 0/1/0/1 checks
+│   └── test_mcp.py         MCP lookup tests: tool list, found, not found, timeout
 └── tracker_data/           Saved tickets (generated after approval)
 ```
 
@@ -82,7 +84,21 @@ python eval/run_eval.py
 
 Runs all 8 cases through both versions. Saves results to `eval/results.csv` and prints a summary with correct counts and median latency.
 
+### Account lookup through MCP
+
+The app looks up accounts through a real MCP server ([triage/mcp_server.py](triage/mcp_server.py)), started over
+stdio by [triage/mcp_client.py](triage/mcp_client.py). The server exposes one read-only tool, `lookup_account`.
+
+```bash
+python triage/mcp_client.py A104   # found: Starter, scheduled exports off
+python triage/mcp_client.py A999   # not_found
+python tests/test_mcp.py           # tool list, found, not found, timeout (expected: 8 passed)
+```
+
 ### Simulating a timeout
+
+With `SIMULATE_TIMEOUT=1` the MCP tool hangs; the client gives up after 5 seconds and the app
+continues with outcome `timeout`. For the Temporal path, set it in the worker's terminal before starting the worker.
 
 ```bash
 # Windows PowerShell

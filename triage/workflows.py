@@ -66,14 +66,11 @@ class AgentQuestion:
 
 @activity.defn
 async def activity_lookup_account(account_id: str) -> dict:
-    from mcp_server import lookup_account, format_account_context, AccountNotFoundError, AccountTimeoutError
-    try:
-        account = lookup_account(account_id)
-        return {"outcome": "found", "context": format_account_context(account)}
-    except AccountNotFoundError:
-        return {"outcome": "not_found", "context": f"{account_id} was NOT FOUND."}
-    except AccountTimeoutError:
-        return {"outcome": "timeout", "context": f"Timeout looking up {account_id}."}
+    # Read-only lookup through the MCP server. Timeouts and unknown IDs come back as
+    # outcomes (not exceptions), so the workflow carries on and the model is told why.
+    from mcp_client import lookup_account_mcp
+    result = await lookup_account_mcp(account_id)
+    return {"outcome": result["outcome"], "context": result["context"]}
 
 
 @activity.defn

@@ -1,33 +1,28 @@
-"""Read-only account lookup, simulating an MCP tool.
+"""Read-only account lookup, exposed as an MCP server (stdio transport).
 
-This module provides a simple function that the app calls directly.
-It reads from mock/accounts.json and handles three cases:
-  - found: returns the account record
-  - not_found: account ID doesn't exist
-  - timeout: simulated network failure (for testing error handling)
+Tool:
+  lookup_account(account_id) -> {"outcome": "found", "account": {...}}
+                              | {"outcome": "not_found", "account_id": ...}
 
-A full MCP implementation would expose this as a JSON-RPC server.
-The fixed workflow earns full credit per the assignment.
+The data comes from data/mock/accounts.json. The server never writes anything.
+Set SIMULATE_TIMEOUT=1 to make the tool hang longer than the client waits, so the
+client's timeout path can be exercised (see mcp_client.py).
+
+Run on its own (for inspection with an MCP client):  python triage/mcp_server.py
+The app starts it automatically through mcp_client.py.
 """
+import asyncio
 import json
 import os
-import time
 from pathlib import Path
+
+from mcp.server.fastmcp import FastMCP
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 ACCOUNTS_PATH = DATA / "mock" / "accounts.json"
 
-# Set SIMULATE_TIMEOUT=1 to test timeout handling
-SIMULATE_TIMEOUT = os.environ.get("SIMULATE_TIMEOUT", "0") == "1"
-TIMEOUT_SECONDS = 5
-
-
-class AccountNotFoundError(Exception):
-    pass
-
-
-class AccountTimeoutError(Exception):
-    pass
+# Longer than the client's timeout (mcp_client.LOOKUP_TIMEOUT_SECONDS).
+SIMULATED_HANG_SECONDS = 30
 
 
 def _load_accounts(path=ACCOUNTS_PATH):
@@ -35,19 +30,9 @@ def _load_accounts(path=ACCOUNTS_PATH):
         return {a["account_id"]: a for a in json.load(f)}
 
 
-def lookup_account(account_id, path=ACCOUNTS_PATH):
-    """Look up an account by ID. Returns the account dict.
-
-    Raises AccountNotFoundError if the ID doesn't exist.
-    Raises AccountTimeoutError if SIMULATE_TIMEOUT is set.
-    """
-    if SIMULATE_TIMEOUT:
-        raise AccountTimeoutError(f"Timeout after {TIMEOUT_SECONDS}s looking up {account_id}")
-
-    accounts = _load_accounts(path)
-    if account_id not in accounts:
-        raise AccountNotFoundError(f"Account {account_id} not found")
-    return accounts[account_id]
+def find_account(account_id, path=ACCOUNTS_PATH):
+    """Plain lookup used by the MCP tool. Returns the account dict or None."""
+    return _load_accounts(path).get(account_id.strip().upper())
 
 
 def format_account_context(account):
@@ -57,3 +42,25 @@ def format_account_context(account):
         f"plan={account['plan']}, "
         f"scheduled_exports_enabled={account['scheduled_exports_enabled']}"
     )
+
+
+mcp = FastMCP("support-accounts", log_level="WARNING")
+
+
+@mcp.tool()
+async def lookup_account(account_id: str) -> dict:
+    """Look up a customer account by ID (for example A104). Read-only.
+
+    Returns the account's workspace, plan and scheduled-export setting,
+    or outcome "not_found" when the ID is unknown.
+    """
+    if os.environ.get("SIMULATE_TIMEOUT") == "1":
+        await asyncio.sleep(SIMULATED_HANG_SECONDS)
+    account = find_account(account_id)
+    if account is None:
+        return {"outcome": "not_found", "account_id": account_id}
+    return {"outcome": "found", "account": account}
+
+
+if __name__ == "__main__":
+    mcp.run()  # stdio

@@ -12,7 +12,7 @@ The goal was a fixed-workflow triage pipeline: extract an account ID → look up
 
 The pipeline has five stages, each with a clear responsibility:
 
-1. **Account lookup (MCP).** A read-only function backed by `accounts.json`. It handles three cases: found, not found, and simulated timeout. The result is injected into the prompt as plain text so the model can reason about the customer's plan.
+1. **Account lookup (MCP).** An MCP server (`mcp_server.py`, stdio) exposes one read-only tool, `lookup_account`, backed by `accounts.json`. The app's MCP client (`mcp_client.py`) starts the server, calls the tool, and maps the answer to found, not found, or timeout (the client stops waiting after 5 seconds; `SIMULATE_TIMEOUT=1` makes the tool hang). The workflow is fixed: the lookup runs whenever the ticket contains an account ID, and the result is injected into the prompt as plain text so the model can reason about the customer's plan.
 
 2. **Document retrieval (RAG).** The 12 knowledge-base documents are split into 24 sections by their `##` headings. Each section is embedded once with `gemini-embedding-001`. At query time the ticket is embedded and the three closest *current* sections are returned. Archived sections (like `BILL-00`) are filtered out so the model never cites superseded policy.
 
