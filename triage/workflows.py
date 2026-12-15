@@ -129,6 +129,10 @@ async def activity_save_ticket(case_id: str, triage_result_json: str, ticket_tex
     draft = make_draft(case_id, triage_result, ticket_text)
     if approved:
         saved, msg = approve_draft(draft)
+        # Demo hook: fail the first attempt AFTER the write. Temporal retries the activity,
+        # and the stable draft_id makes the retry a no-op, so the tracker still holds one ticket.
+        if os.environ.get("SIMULATE_SAVE_FAILURE") == "1" and activity.info().attempt == 1:
+            raise RuntimeError("Simulated failure after tracker write (attempt 1)")
         return {"action": "approved", "saved": saved, "message": msg, "count": count_tickets()}
     else:
         msg = reject_draft(draft)
@@ -178,12 +182,14 @@ class TriageWorkflow:
         self.result: Optional[dict] = None
         self.agent_answers: list[dict] = []
         self.status = "started"
+        self.input: Optional[TriageInput] = None
 
     def _log(self, step: str, status: str, detail: str = ""):
         self.logs.append({"step": step, "status": status, "detail": detail})
 
     @workflow.run
     async def run(self, input: TriageInput) -> dict:
+        self.input = input
         self.status = "processing"
         self._log("start", "ok", f"Case {input.case_id} received")
 
@@ -191,6 +197,7 @@ class TriageWorkflow:
         match = re.search(r"\b(A\d{3,})\b", input.ticket)
         account_id = match.group(1) if match else None
         account_context = ""
+        account_outcome = None
 
         if account_id:
             self._log("account_lookup", "running", f"Looking up {account_id}")
@@ -200,6 +207,7 @@ class TriageWorkflow:
                 start_to_close_timeout=timedelta(seconds=30),
             )
             account_context = f"\n\nAccount information:\n{acct_result['context']}"
+            account_outcome = acct_result["outcome"]
             self._log("account_lookup", acct_result["outcome"], acct_result["context"])
         else:
             self._log("account_lookup", "skipped", "No account ID in ticket")
@@ -241,6 +249,8 @@ class TriageWorkflow:
         cited = triage_result.get("evidence_ids", [])
         triage_result["evidence_ids"] = [eid for eid in cited if eid in retrieved_ids]
         triage_result["_retrieved_ids"] = sorted(retrieved_ids)
+        if account_id:  # the draft's account ID comes from here (see tracker.make_draft)
+            triage_result["_account_lookup"] = {"account_id": account_id, "outcome": account_outcome}
         self._log("model_call", "ok", f"Status: {triage_result['status']}")
         self.result = triage_result
 
@@ -305,3 +315,24 @@ class TriageWorkflow:
     @workflow.query
     def get_agent_answers(self) -> list:
         return self.agent_answers
+
+    @workflow.query
+    def get_draft(self) -> Optional[dict]:
+        """The escalation draft the operator is asked to approve (same draft_id that gets saved)."""
+        if self.input is None or not self.result or self.result.get("status") != "escalate":
+            return None
+        from tracker import make_draft
+        return make_draft(self.input.case_id, self.result, self.input.ticket)
+
+
+@workflow.defn(sandboxed=False)
+class AgentWorkflow:
+    """Answers one free-form question. Runs on the worker, which holds the API keys."""
+
+    @workflow.run
+    async def run(self, question: str) -> dict:
+        return await workflow.execute_activity(
+            activity_answer_question,
+            question,
+            start_to_close_timeout=timedelta(seconds=60),
+        )

@@ -1,19 +1,61 @@
-"""Streamlit UI: submit tickets, view logs, approve/reject, and ask the agent."""
+"""Streamlit UI: submit a ticket, follow its workflow, approve or reject the draft, ask the agent.
+
+Everything that needs API keys runs on the worker. This UI only talks to Temporal
+and reads the local tracker file, so it needs no keys of its own.
+Theme: .streamlit/config.toml (run from the project root).
+"""
 import asyncio
 import json
+import os
+import sys
 import uuid
+from pathlib import Path
 
 import streamlit as st
 from temporalio.client import Client
 
-from workflows import TriageInput, ApprovalSignal, AgentQuestion, TriageWorkflow
-from tracker import count_tickets
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workflows import TriageInput, ApprovalSignal, TriageWorkflow, AgentWorkflow  # noqa: E402
+from tracker import count_tickets  # noqa: E402
 
 TASK_QUEUE = "triage-queue"
+DATA = Path(__file__).resolve().parent.parent / "data"
 
+# Triage status -> (badge color, icon, label). Text always accompanies the color.
+STATUS_STYLE = {
+    "recommend": ("green", ":material/check_circle:", "Recommend"),
+    "needs_info": ("orange", ":material/help:", "Needs info"),
+    "escalate": ("red", ":material/priority_high:", "Escalate"),
+}
+# Workflow state -> (badge color, icon, label)
+RUN_STYLE = {
+    "started": ("blue", ":material/schedule:", "Started"),
+    "processing": ("blue", ":material/progress_activity:", "Processing"),
+    "waiting_approval": ("orange", ":material/front_hand:", "Waiting for approval"),
+    "completed": ("green", ":material/check_circle:", "Completed"),
+    "failed": ("red", ":material/error:", "Failed"),
+}
+STEP_ICONS = {
+    "ok": ":material/check_circle:", "found": ":material/check_circle:",
+    "approved": ":material/check_circle:", "running": ":material/progress_activity:",
+    "waiting": ":material/front_hand:", "skipped": ":material/skip_next:",
+    "not_found": ":material/warning:", "timeout": ":material/timer_off:",
+    "error": ":material/error:", "rejected": ":material/cancel:",
+}
+STEP_NAMES = {
+    "start": "Ticket received", "account_lookup": "Account lookup (MCP)",
+    "retrieval": "Document search (RAG)", "model_call": "Model + validation",
+    "approval": "Operator approval", "tracker": "Ticket tracker", "done": "Done",
+}
+
+
+# ---------------------------------------------------------------------------
+# Temporal helpers
+# ---------------------------------------------------------------------------
 
 async def get_client():
-    return await Client.connect("localhost:7233")
+    return await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
 
 
 def run_async(coro):
@@ -24,200 +66,263 @@ def run_async(coro):
         loop.close()
 
 
+async def find_pending():
+    """Every triage workflow waiting for an operator decision, newest first."""
+    client = await get_client()
+    pending = []
+    query = 'WorkflowType="TriageWorkflow" AND ExecutionStatus="Running"'
+    async for wf in client.list_workflows(query):
+        handle = client.get_workflow_handle(wf.id, run_id=wf.run_id)
+        try:
+            if await handle.query(TriageWorkflow.get_status) != "waiting_approval":
+                continue
+        except Exception:
+            continue  # worker offline or workflow not queryable right now
+        try:
+            draft = await handle.query(TriageWorkflow.get_draft)
+        except Exception:
+            draft = None  # e.g. a worker still running older code
+        pending.append({"workflow_id": wf.id, "started": wf.start_time, "draft": draft})
+    return sorted(pending, key=lambda p: p["started"], reverse=True)
+
+
+async def query_run(workflow_id):
+    client = await get_client()
+    handle = client.get_workflow_handle(workflow_id)
+    return (await handle.query(TriageWorkflow.get_logs),
+            await handle.query(TriageWorkflow.get_status),
+            await handle.query(TriageWorkflow.get_result))
+
+
+async def start_run(case_id, ticket):
+    client = await get_client()
+    wf_id = f"triage-{case_id}-{uuid.uuid4().hex[:6]}"
+    await client.start_workflow(TriageWorkflow.run, TriageInput(case_id=case_id, ticket=ticket),
+                                id=wf_id, task_queue=TASK_QUEUE)
+    return wf_id
+
+
+async def send_decision(workflow_id, approved, reviewer, note):
+    client = await get_client()
+    await client.get_workflow_handle(workflow_id).signal(
+        TriageWorkflow.approve, ApprovalSignal(approved=approved, reviewer=reviewer, note=note))
+
+
+async def ask_agent(question):
+    client = await get_client()
+    return await client.execute_workflow(AgentWorkflow.run, question,
+                                         id=f"agent-{uuid.uuid4().hex[:8]}", task_queue=TASK_QUEUE)
+
+
+@st.cache_data
+def load_cases():
+    with open(DATA / "eval" / "development-cases.json", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def badge(style_map, key):
+    color, icon, label = style_map.get(key, ("gray", ":material/circle:", str(key)))
+    st.badge(label, icon=icon, color=color)
+
+
 # ---------------------------------------------------------------------------
-# Page config
+# Page
 # ---------------------------------------------------------------------------
 
-st.set_page_config(page_title="Support Triage Copilot", page_icon="🎫", layout="wide")
-st.title("🎫 Support Triage Copilot")
-
-# ---------------------------------------------------------------------------
-# Session state
-# ---------------------------------------------------------------------------
+st.set_page_config(page_title="Support triage copilot", page_icon=":material/support_agent:",
+                   layout="wide")
 
 if "workflow_id" not in st.session_state:
     st.session_state.workflow_id = None
+if "last_run_status" not in st.session_state:
+    st.session_state.last_run_status = None
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
-
-# ---------------------------------------------------------------------------
-# Sidebar: load sample cases
-# ---------------------------------------------------------------------------
-
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-DATA = Path(__file__).resolve().parent.parent / "data"
-
-
-def load_cases():
-    cases_file = DATA / "eval" / "development-cases.json"
-    with open(cases_file, encoding="utf-8") as f:
-        return json.load(f)
-
+if "flash" not in st.session_state:
+    st.session_state.flash = None
 
 cases = load_cases()
 case_map = {c["id"]: c for c in cases}
 
-# ---------------------------------------------------------------------------
-# Tab layout
-# ---------------------------------------------------------------------------
+st.title("Support triage copilot", icon=":material/support_agent:")
+st.caption("Triage a customer ticket with RAG and an account lookup. "
+           "Escalations wait for an operator decision before a ticket is saved.")
 
-tab_triage, tab_agent = st.tabs(["📋 Triage Workflow", "💬 Agent"])
+try:
+    pending = run_async(find_pending())
+    temporal_ok = True
+except Exception:
+    pending, temporal_ok = [], False
+
+with st.grid(3):
+    st.metric("Tickets in tracker", count_tickets(), icon=":material/inventory_2:", border=True)
+    st.metric("Drafts waiting for approval", len(pending), icon=":material/front_hand:", border=True)
+    st.metric("Temporal", "Connected" if temporal_ok else "Offline",
+              icon=":material/hub:" if temporal_ok else ":material/cloud_off:", border=True)
+
+if not temporal_ok:
+    st.error("Start the Temporal server (Docker) and the worker, then reload this page.",
+             title="Cannot reach Temporal", icon=":material/cloud_off:")
+
+if st.session_state.flash:
+    kind, text = st.session_state.flash
+    (st.success if kind == "ok" else st.error)(text)
+    st.session_state.flash = None
+
+tab_triage, tab_agent = st.tabs([":material/assignment: Triage", ":material/forum: Ask the agent"])
 
 # ===========================================================================
-# TAB 1: Triage Workflow
+# Triage: new ticket | current run, then the approval queue
 # ===========================================================================
 
 with tab_triage:
-    col_input, col_logs = st.columns([1, 1])
+    col_new, col_run = st.columns([2, 3], gap="medium")
 
-    with col_input:
-        st.subheader("Submit Ticket")
+    with col_new:
+        with st.container(border=True):
+            st.subheader("New ticket", icon=":material/edit_note:")
+            options = ["Custom ticket"] + [c["id"] for c in cases]
+            selected = st.selectbox(
+                "Sample case", options,
+                format_func=lambda o: o if o == "Custom ticket" else f"{o} · {case_map[o]['ticket'][:48]}…",
+            )
+            sample = case_map.get(selected)
+            case_id = st.text_input("Case ID", value=sample["id"] if sample else "",
+                                    key=f"case_id_{selected}")
+            ticket_text = st.text_area("Ticket text", value=sample["ticket"] if sample else "",
+                                       height=140, key=f"ticket_{selected}")
+            if st.button("Start triage", type="primary", icon=":material/play_arrow:",
+                         width="stretch", disabled=not (case_id and ticket_text and temporal_ok)):
+                try:
+                    st.session_state.workflow_id = run_async(start_run(case_id, ticket_text))
+                    st.session_state.last_run_status = None
+                except Exception as e:
+                    st.error(f"Failed to start the workflow: {e}")
 
-        selected_case = st.selectbox("Load a sample case:", ["(custom)"] + [c["id"] for c in cases])
-        if selected_case != "(custom)":
-            default_ticket = case_map[selected_case]["ticket"]
-            default_case_id = selected_case
-        else:
-            default_ticket = ""
-            default_case_id = ""
+    with col_run:
+        # A number, not "2s": a time string makes Streamlit import numpy/pandas, which this
+        # machine's Application Control policy can block.
+        @st.fragment(run_every=2)
+        def current_run():
+            with st.container(border=True):
+                st.subheader("Current run", icon=":material/account_tree:")
+                wf_id = st.session_state.workflow_id
+                if not wf_id:
+                    st.caption("Start a ticket to follow its workflow here.")
+                    return
+                try:
+                    logs, status, result = run_async(query_run(wf_id))
+                except Exception as e:
+                    st.warning(f"Cannot query `{wf_id}`: {e}")
+                    return
 
-        case_id = st.text_input("Case ID:", value=default_case_id)
-        ticket_text = st.text_area("Ticket text:", value=default_ticket, height=200)
+                with st.container(horizontal=True, vertical_alignment="center"):
+                    badge(RUN_STYLE, status)
+                    st.caption(f"`{wf_id}`")
 
-        if st.button("🚀 Start Triage", type="primary", disabled=not (case_id and ticket_text)):
-            async def start_workflow():
-                client = await get_client()
-                wf_id = f"triage-{case_id}-{uuid.uuid4().hex[:6]}"
-                await client.start_workflow(
-                    TriageWorkflow.run,
-                    TriageInput(case_id=case_id, ticket=ticket_text),
-                    id=wf_id,
-                    task_queue=TASK_QUEUE,
-                )
-                return wf_id
-
-            try:
-                st.session_state.workflow_id = run_async(start_workflow())
-                st.session_state.chat_history = []
-                st.success(f"Workflow started: `{st.session_state.workflow_id}`")
-            except Exception as e:
-                st.error(f"Failed to start workflow: {e}")
-
-    with col_logs:
-        st.subheader("Workflow Logs")
-
-        if st.session_state.workflow_id:
-            async def query_workflow():
-                client = await get_client()
-                handle = client.get_workflow_handle(st.session_state.workflow_id)
-                logs = await handle.query(TriageWorkflow.get_logs)
-                status = await handle.query(TriageWorkflow.get_status)
-                result = await handle.query(TriageWorkflow.get_result)
-                return logs, status, result
-
-            if st.button("🔄 Refresh"):
-                pass  # just triggers rerun
-
-            try:
-                logs, wf_status, wf_result = run_async(query_workflow())
-
-                # Status badge
-                status_colors = {
-                    "started": "🔵", "processing": "🟡",
-                    "waiting_approval": "🟠", "completed": "🟢", "failed": "🔴",
-                }
-                st.markdown(f"**Status:** {status_colors.get(wf_status, '⚪')} {wf_status}")
-
-                # Logs table
                 for log in logs:
-                    icon = {"ok": "✅", "running": "⏳", "error": "❌",
-                            "waiting": "🔔", "skipped": "⏭️",
-                            "approved": "✅", "rejected": "❌",
-                            "found": "✅", "not_found": "⚠️", "timeout": "⏰"
-                            }.get(log["status"], "ℹ️")
-                    st.markdown(f"{icon} **{log['step']}** — {log['detail']}")
+                    icon = STEP_ICONS.get(log["status"], ":material/info:")
+                    st.markdown(f"{icon} **{STEP_NAMES.get(log['step'], log['step'])}** · {log['detail']}")
 
-                # Result
-                if wf_result:
-                    st.subheader("Triage Result")
-                    st.json(wf_result)
+                if result and result.get("status") in STATUS_STYLE:
+                    with st.container(border=True):
+                        badge(STATUS_STYLE, result["status"])
+                        st.markdown(result.get("summary", ""))
+                        if result.get("question"):
+                            st.markdown(f"**Question for the customer:** {result['question']}")
+                        elif result.get("next_action"):
+                            st.markdown(f"**Next action:** {result['next_action']}")
+                        if result.get("evidence_ids"):
+                            st.markdown(" ".join(f":blue-badge[{e}]" for e in result["evidence_ids"]))
+                    with st.expander("Raw result", icon=":material/data_object:"):
+                        st.json(result)
 
-                # Approval buttons
-                if wf_status == "waiting_approval":
-                    st.warning("⚠️ This case requires human approval")
-                    reviewer = st.text_input("Your name:", key="reviewer")
-                    note = st.text_input("Note (optional):", key="approval_note")
-                    col_approve, col_reject = st.columns(2)
+            # A run that changes state (e.g. now waiting for approval) refreshes the whole
+            # page, so the approval queue and the counters below pick it up.
+            if status != st.session_state.last_run_status:
+                first_look = st.session_state.last_run_status is None
+                st.session_state.last_run_status = status
+                if not first_look and status in ("waiting_approval", "completed", "failed"):
+                    st.rerun(scope="app")
 
-                    with col_approve:
-                        if st.button("✅ Approve", type="primary"):
-                            async def approve():
-                                client = await get_client()
-                                handle = client.get_workflow_handle(st.session_state.workflow_id)
-                                await handle.signal(TriageWorkflow.approve, ApprovalSignal(
-                                    approved=True, reviewer=reviewer, note=note,
-                                ))
-                            run_async(approve())
-                            st.rerun()
+        current_run()
 
-                    with col_reject:
-                        if st.button("❌ Reject"):
-                            async def reject():
-                                client = await get_client()
-                                handle = client.get_workflow_handle(st.session_state.workflow_id)
-                                await handle.signal(TriageWorkflow.approve, ApprovalSignal(
-                                    approved=False, reviewer=reviewer, note=note,
-                                ))
-                            run_async(reject())
-                            st.rerun()
+    # --------------------------------------------------------------------- #
+    st.subheader("Waiting for approval", icon=":material/front_hand:")
+    if not pending:
+        st.caption("No escalation drafts are waiting. Escalations from any run appear here, "
+                   "even after a page reload or a worker restart.")
+    else:
+        ids = [p["workflow_id"] for p in pending]
+        default = ids.index(st.session_state.workflow_id) if st.session_state.workflow_id in ids else 0
+        chosen_id = st.selectbox(
+            "Draft", ids, index=default,
+            format_func=lambda i: f"{i}  ·  started {next(p['started'] for p in pending if p['workflow_id'] == i):%H:%M:%S}",
+        )
+        draft = next(p["draft"] for p in pending if p["workflow_id"] == chosen_id)
 
-            except Exception as e:
-                st.error(f"Cannot query workflow: {e}")
+        with st.container(border=True):
+            if draft:
+                st.markdown(f"#### {draft['title']}")
+                fields = {
+                    "Summary": draft["summary"],
+                    "Reason": draft["reason"],
+                    "Evidence IDs": ", ".join(draft["evidence_ids"]) or "none",
+                    "Account ID": draft["account_id"] or "unknown",
+                    "Draft ID": draft["draft_id"],
+                }
+                # Plain markdown rather than st.table, which goes through pandas/numpy.
+                st.markdown("  \n".join(f"**{k}:** {v}" for k, v in fields.items()))
+                with st.expander("Customer ticket", icon=":material/mail:"):
+                    st.write(draft["ticket_text"])
+                st.caption("The draft ID is the idempotency key: approving the same draft again "
+                           "does not create a second ticket.")
+            else:
+                st.warning("Draft details are not available. Restart the worker so it runs the latest code.")
 
-            # Ticket tracker counter
-            st.divider()
-            st.metric("Approved tickets in tracker", count_tickets())
-        else:
-            st.info("Submit a ticket to see workflow logs here.")
+            with st.form("decision", border=False):
+                with st.container(horizontal=True, vertical_alignment="bottom"):
+                    reviewer = st.text_input("Reviewer", placeholder="Your name")
+                    note = st.text_input("Note (optional)")
+                with st.container(horizontal=True):
+                    approve = st.form_submit_button("Approve", type="primary", icon=":material/check:")
+                    reject = st.form_submit_button("Reject", icon=":material/close:")
+            if approve or reject:
+                try:
+                    run_async(send_decision(chosen_id, bool(approve), reviewer, note))
+                    st.session_state.flash = ("ok", f"{'Approved' if approve else 'Rejected'} `{chosen_id}`.")
+                except Exception as e:
+                    st.session_state.flash = ("err", f"Could not send the decision: {e}")
+                st.rerun()
 
 # ===========================================================================
-# TAB 2: Agent Chat
+# Agent chat (runs on the worker as a short workflow)
 # ===========================================================================
 
 with tab_agent:
-    st.subheader("Ask the Support Agent")
-    st.caption("Ask any question about the company's policies and the agent will answer based on the knowledge base.")
+    st.caption("Ask about the company's support policies. Answers come only from the knowledge base, "
+               "with the sections they used.")
 
-    # Show chat history
     for msg in st.session_state.chat_history:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
             if msg.get("evidence_ids"):
-                st.caption(f"📎 Sources: {', '.join(msg['evidence_ids'])}")
+                st.markdown(" ".join(f":blue-badge[{e}]" for e in msg["evidence_ids"]))
 
-    # Chat input
-    if prompt := st.chat_input("Ask a question about support policies..."):
+    if prompt := st.chat_input("Ask a question about support policies"):
         st.session_state.chat_history.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
-
         with st.chat_message("assistant"):
-            with st.spinner("Searching knowledge base..."):
-                async def ask_direct():
-                    from workflows import activity_answer_question
-                    return await activity_answer_question(prompt)
-
+            with st.spinner("Searching the knowledge base…"):
                 try:
-                    result = run_async(ask_direct())
+                    result = run_async(ask_agent(prompt))
                     st.markdown(result["answer"])
                     if result["evidence_ids"]:
-                        st.caption(f"📎 Sources: {', '.join(result['evidence_ids'])}")
+                        st.markdown(" ".join(f":blue-badge[{e}]" for e in result["evidence_ids"]))
                     st.session_state.chat_history.append({
                         "role": "assistant", "content": result["answer"],
                         "evidence_ids": result["evidence_ids"],
                     })
                 except Exception as e:
-                    st.error(f"Error: {e}")
+                    st.error(f"The agent could not answer: {e}", icon=":material/error:")

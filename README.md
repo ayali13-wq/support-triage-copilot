@@ -93,6 +93,40 @@ python triage/app.py --case D1
 $env:SIMULATE_TIMEOUT = "0"
 ```
 
+## Temporal workflow and UI (optional bonus)
+
+### Temporal server in Docker
+
+The Temporal server runs in Docker (install Docker Desktop first). Its database lives on the
+`temporal-dev-data` volume, so pending workflows survive restarts of the worker and of the container.
+
+```powershell
+docker volume create temporal-dev-data
+docker run -d --name temporal-dev --user root -p 7233:7233 -p 8233:8233 -v temporal-dev-data:/data temporalio/temporal:latest server start-dev --ip 0.0.0.0 --db-filename /data/temporal.db
+```
+
+Temporal Web UI: http://localhost:8233. Stop with `docker stop temporal-dev`, start again with `docker start temporal-dev`.
+
+### Worker and UI
+
+Each in its own terminal, with `GEMINI_API_KEY`, `SUPABASE_URL` and `SUPABASE_KEY` set:
+
+```powershell
+python triage/worker.py
+streamlit run triage/streamlit_app.py
+```
+
+Set `TEMPORAL_ADDRESS` if the server is not on `localhost:7233`.
+
+### Bonus demo: restart while pending, failure after write
+
+1. In the UI, run D3. It stops at `waiting_approval`.
+2. Stop the worker (Ctrl+C) and start it again with the failure hook on:
+   `$env:SIMULATE_SAVE_FAILURE = "1"; python triage/worker.py`
+3. Approve in the UI. The save activity writes the ticket, then fails on attempt 1; Temporal retries it
+   (visible in the Web UI), and the retry finds the same `draft_id` and does not write again.
+4. Check `tracker_data/tickets.json`: one ticket.
+
 ## Demo commands (3-minute walkthrough)
 
 ```bash
