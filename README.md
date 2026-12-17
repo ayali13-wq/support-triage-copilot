@@ -28,21 +28,24 @@ python tests/test_mcp.py           # 8 passed, 0 failed
 the contents of [`supabase_setup.sql`](supabase_setup.sql) and click **Run**. It enables pgvector and creates
 the `kb_sections` table (768-dimension embeddings) and the `match_sections` search function.
 
-**4. Set the three settings** (in every new terminal window). The URL and key are in Supabase under
-**Project Settings > API**; use the `service_role` key (or the `anon` key if row level security is off for
-`kb_sections`). Keys stay in your terminal and are never written to the repository.
+**4. Put your keys in `.env` (once).** Copy the example file and fill in your own values. The URL and key are
+in Supabase under **Project Settings > API**; use the `service_role` key (or the `anon`/publishable key if row
+level security is off for `kb_sections`).
 
 ```bash
-# Windows PowerShell
-$env:GEMINI_API_KEY = "your-gemini-key"
-$env:SUPABASE_URL   = "https://your-project.supabase.co"
-$env:SUPABASE_KEY   = "your-supabase-key"
-
-# Linux / macOS
-export GEMINI_API_KEY="your-gemini-key" SUPABASE_URL="https://your-project.supabase.co" SUPABASE_KEY="your-supabase-key"
+copy .env.example .env             # Linux / macOS: cp .env.example .env
 ```
 
-If a setting is missing, the commands stop and say which one to set.
+```
+GEMINI_API_KEY=your-gemini-key
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_KEY=your-supabase-key
+```
+
+`.env` is in `.gitignore`, so it never goes to GitHub; only `.env.example` (no secrets) is committed.
+Both the Python commands and Docker Compose read it, so there is nothing to type in each terminal.
+A variable set in the terminal (`$env:NAME = "..."`) overrides the file. If a key is missing, the commands
+stop and say which one.
 
 **5. First run.** `python triage/app.py --case D1` splits the 12 knowledge-base documents into sections,
 embeds them and uploads them to Supabase (safe to repeat), then triages D1. After that,
@@ -165,9 +168,8 @@ $env:SIMULATE_TIMEOUT = "0"
 
 ### Run everything with Docker Compose
 
-Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it. Then, in a terminal
-with `GEMINI_API_KEY`, `SUPABASE_URL` and `SUPABASE_KEY` set (or with them in a `.env` file next to
-`docker-compose.yml`; `.env` is gitignored):
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it. With your keys in
+`.env` (Setup, step 4), run:
 
 ```powershell
 docker compose up -d --build
@@ -181,6 +183,8 @@ This starts three containers:
 | `worker` | `triage/worker.py`: runs the workflows and activities (Gemini, Supabase, MCP lookup, tracker) | |
 | `ui` | `triage/streamlit_app.py`: start tickets, approve drafts, ask the agent | http://localhost:8501 |
 
+The worker gets the keys from `.env` (`env_file` in `docker-compose.yml`); they are not copied into the
+image (`.dockerignore` leaves `.env` out). The UI needs no keys: it only talks to Temporal.
 `tracker_data/` is shared with your computer, so saved tickets are in `tracker_data/tickets.json`.
 Running the worker and UI in containers also avoids Windows Smart App Control, which can block the
 Temporal SDK's native library when it runs directly on Windows.

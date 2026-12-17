@@ -2,7 +2,7 @@
 #   docker compose up -d --build
 # Temporal server  -> localhost:7233, its web UI -> http://localhost:8233
 # Triage UI        -> http://localhost:8501
-# Keys come from the terminal that runs `docker compose` (or from a .env file next to this one).
+# Keys come from the .env file next to this one (copy .env.example to .env and fill it in).
 
 services:
   temporal:
@@ -24,12 +24,11 @@ services:
   worker:
     build: .
     command: ["python", "triage/worker.py"]
+    env_file:
+      - path: .env
+        required: false   # without it the worker stops and says which key is missing
     environment:
       TEMPORAL_ADDRESS: temporal:7233
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      SUPABASE_URL: ${SUPABASE_URL:-}
-      SUPABASE_KEY: ${SUPABASE_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       SIMULATE_SAVE_FAILURE: ${SIMULATE_SAVE_FAILURE:-0}
       SIMULATE_TIMEOUT: ${SIMULATE_TIMEOUT:-0}
     volumes:

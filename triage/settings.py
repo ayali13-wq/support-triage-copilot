@@ -1,6 +1,30 @@
-"""Required settings (API keys and the Supabase project) read from environment variables."""
+"""Required settings (API keys and the Supabase project).
+
+They are read from environment variables. A `.env` file in the project folder (copy `.env.example`)
+is loaded first, so the keys need to be written only once; a variable already set in the terminal wins.
+"""
 import os
 import sys
+from pathlib import Path
+
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
+
+def load_env_file(path=ENV_FILE):
+    """Put NAME=value lines from .env into os.environ (no override; empty values are skipped)."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        name, value = name.strip(), value.strip().strip('"').strip("'")
+        if name and value and not os.environ.get(name):
+            os.environ[name] = value
+
+
+load_env_file()
 
 HOW_TO_SET = {
     "GEMINI_API_KEY": "a Google AI Studio key (https://aistudio.google.com/apikey)",
@@ -16,7 +40,8 @@ class MissingSettingError(RuntimeError):
 
 def message(names):
     lines = ["Missing setting(s): " + ", ".join(names) + ".",
-             "Set them in this terminal window before running (see README, Setup):"]
+             "Write them in the .env file in the project folder (copy .env.example), or set them",
+             "in this terminal window (see README, Setup):"]
     for name in names:
         lines.append(f'  $env:{name} = "..."    # {HOW_TO_SET.get(name, "")}')
     lines.append("On Linux/macOS use: export NAME=\"...\"")
