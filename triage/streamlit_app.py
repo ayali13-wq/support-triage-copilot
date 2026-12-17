@@ -295,30 +295,106 @@ with tab_triage:
 # Agent chat (runs on the worker as a short workflow)
 # ===========================================================================
 
+AGENT_IMAGE = Path(__file__).resolve().parent / "assets" / "agent.svg"
+AGENT_AVATAR = ":material/smart_toy:"
+AGENT_GREETING = ("Hi! I'm the support policy agent. Ask me anything about plans, exports, billing or "
+                  "sign-in, and I'll answer from the knowledge base with the sections I used.")
+SUGGESTIONS = {
+    ":blue[:material/schedule:] Scheduled exports": "Which plans include scheduled exports?",
+    ":violet[:material/receipt_long:] Invoices": "Can a workspace member download invoices?",
+    ":green[:material/upload_file:] Import error": "What does error IMPORT_101 mean when I upload a CSV?",
+    ":orange[:material/login:] Login loop": "A user is stuck in a login loop with SSO. What should we ask?",
+}
+
+
+def agent_panel_css():
+    """Background for the agent panel and a stand-out input box (the user asked for this styling).
+
+    Scoped to the .st-key-* classes of keyed elements, not to Streamlit's private class names.
+    """
+    dark = st.context.theme.type == "dark"
+    tint_a, tint_b, dots, edge, box, accent = (
+        ("rgba(37,99,235,0.22)", "rgba(124,58,237,0.16)", "rgba(147,197,253,0.10)",
+         "rgba(96,165,250,0.25)", "rgba(15,23,42,0.75)", "#60A5FA")
+        if dark else
+        ("rgba(219,234,254,0.95)", "rgba(237,233,254,0.85)", "rgba(29,78,216,0.07)",
+         "rgba(29,78,216,0.14)", "rgba(255,255,255,0.88)", "#1D4ED8")
+    )
+    st.html(f"""<style>
+    .st-key-agent_panel {{
+        background:
+            radial-gradient(circle, {dots} 1.2px, transparent 1.3px) 0 0 / 18px 18px,
+            radial-gradient(120% 90% at 0% 0%, {tint_a} 0%, transparent 60%),
+            radial-gradient(120% 90% at 100% 100%, {tint_b} 0%, transparent 60%);
+        border: 1px solid {edge};
+        border-radius: 1.25rem;
+        padding: 1.5rem;
+    }}
+    .st-key-agent_chat {{
+        background: {box};
+        border: 1px solid {edge};
+        border-radius: 1rem;
+        padding: 0.75rem 1rem;
+    }}
+    .st-key-agent_input {{
+        border: 2px solid {accent};
+        border-radius: 0.9rem;
+        box-shadow: 0 6px 18px rgba(29, 78, 216, 0.18);
+    }}
+    </style>""")
+
+
+def show_message(msg):
+    with st.chat_message(msg["role"], avatar=AGENT_AVATAR if msg["role"] == "assistant" else None):
+        st.markdown(msg["content"])
+        if msg.get("evidence_ids"):
+            st.markdown(" ".join(f":blue-badge[{e}]" for e in msg["evidence_ids"]))
+
+
 with tab_agent:
-    st.caption("Ask about the company's support policies. Answers come only from the knowledge base, "
-               "with the sections they used.")
+    agent_panel_css()
+    with st.container(key="agent_panel", gap="medium"):
+        with st.container(horizontal=True, vertical_alignment="center", gap="large"):
+            st.image(str(AGENT_IMAGE), width=150, alt="")  # decorative: the heading says what it is
+            with st.container(gap="small"):
+                st.subheader("Support policy agent", anchor=False)
+                st.markdown("Answers come only from the knowledge base, with the sections they used.")
 
-    for msg in st.session_state.chat_history:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg.get("evidence_ids"):
-                st.markdown(" ".join(f":blue-badge[{e}]" for e in msg["evidence_ids"]))
+        # The conversation: the agent greets first, then questions and answers. New messages are
+        # written into this box, which sits above the input, so they never appear below it.
+        conversation = st.container(key="agent_chat", height=360, gap="small")
+        with conversation:
+            show_message({"role": "assistant", "content": AGENT_GREETING})
+            for msg in st.session_state.chat_history:
+                show_message(msg)
 
-    if prompt := st.chat_input("Ask a question about support policies"):
-        st.session_state.chat_history.append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
-            st.markdown(prompt)
-        with st.chat_message("assistant"):
-            with st.spinner("Searching the knowledge base…"):
-                try:
-                    result = run_async(ask_agent(prompt))
-                    st.markdown(result["answer"])
-                    if result["evidence_ids"]:
-                        st.markdown(" ".join(f":blue-badge[{e}]" for e in result["evidence_ids"]))
-                    st.session_state.chat_history.append({
-                        "role": "assistant", "content": result["answer"],
-                        "evidence_ids": result["evidence_ids"],
-                    })
-                except Exception as e:
-                    st.error(f"The agent could not answer: {e}", icon=":material/error:")
+        st.markdown("**:material/edit: Write your question here**")
+        # Default submit mode: "disable" never re-enabled here, because the Triage tab's
+        # auto-refreshing fragment keeps a run in progress.
+        prompt = st.chat_input("Type a question for the agent and press Enter", key="agent_input")
+
+        if not st.session_state.chat_history:
+            suggestions = st.empty()
+            picked = suggestions.pills("Or try one of these", list(SUGGESTIONS), key="agent_suggestion")
+            if picked and not prompt:
+                prompt = SUGGESTIONS[picked]
+            if prompt:
+                suggestions.empty()
+
+        if prompt:
+            st.session_state.chat_history.append({"role": "user", "content": prompt})
+            with conversation:
+                show_message({"role": "user", "content": prompt})
+                with st.chat_message("assistant", avatar=AGENT_AVATAR):
+                    with st.spinner("Searching the knowledge base…"):
+                        try:
+                            result = run_async(ask_agent(prompt))
+                            st.markdown(result["answer"])
+                            if result["evidence_ids"]:
+                                st.markdown(" ".join(f":blue-badge[{e}]" for e in result["evidence_ids"]))
+                            st.session_state.chat_history.append({
+                                "role": "assistant", "content": result["answer"],
+                                "evidence_ids": result["evidence_ids"],
+                            })
+                        except Exception as e:
+                            st.error(f"The agent could not answer: {e}", icon=":material/error:")

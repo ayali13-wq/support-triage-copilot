@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" width="240" height="200">
+  <defs>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DBEAFE"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#93C5FD" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#93C5FD" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- soft halo -->
+  <circle cx="100" cy="112" r="78" fill="url(#glow)"/>
+
+  <!-- body -->
+  <path d="M52 196 C52 160 72 146 100 146 C128 146 148 160 148 196 Z" fill="url(#body)"/>
+  <rect x="88" y="132" width="24" height="18" rx="6" fill="#1E40AF"/>
+  <circle cx="100" cy="172" r="7" fill="#BFDBFE"/>
+  <circle cx="100" cy="172" r="3" fill="#F59E0B"/>
+
+  <!-- antenna -->
+  <line x1="100" y1="48" x2="100" y2="30" stroke="#1D4ED8" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="100" cy="26" r="7" fill="#F59E0B"/>
+  <circle cx="98" cy="24" r="2.2" fill="#FDE68A"/>
+
+  <!-- head -->
+  <rect x="54" y="48" width="92" height="88" rx="30" fill="url(#head)" stroke="#1D4ED8" stroke-width="4"/>
+  <!-- face screen -->
+  <rect x="66" y="66" width="68" height="50" rx="20" fill="#1E3A8A"/>
+  <ellipse cx="86" cy="88" rx="7" ry="8" fill="#7DD3FC"/>
+  <ellipse cx="114" cy="88" rx="7" ry="8" fill="#7DD3FC"/>
+  <circle cx="88" cy="85" r="2.4" fill="#FFFFFF"/>
+  <circle cx="116" cy="85" r="2.4" fill="#FFFFFF"/>
+  <path d="M88 103 Q100 112 112 103" fill="none" stroke="#7DD3FC" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- cheeks -->
+  <circle cx="74" cy="104" r="4" fill="#F472B6" opacity="0.55"/>
+  <circle cx="126" cy="104" r="4" fill="#F472B6" opacity="0.55"/>
+
+  <!-- headset -->
+  <path d="M48 96 C46 58 70 40 100 40 C130 40 154 58 152 96" fill="none" stroke="#1E40AF" stroke-width="5" stroke-linecap="round"/>
+  <rect x="40" y="82" width="16" height="30" rx="8" fill="#1E40AF"/>
+  <rect x="144" y="82" width="16" height="30" rx="8" fill="#1E40AF"/>
+  <path d="M48 112 C48 128 62 134 78 130" fill="none" stroke="#1E40AF" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="80" cy="129.5" r="4.5" fill="#F59E0B"/>
+
+  <!-- speech bubble with a cited document -->
+  <g transform="translate(150 14)">
+    <path d="M10 0 H76 A10 10 0 0 1 86 10 V52 A10 10 0 0 1 76 62 H30 L14 76 L18 62 H10 A10 10 0 0 1 0 52 V10 A10 10 0 0 1 10 0 Z"
+          fill="#FFFFFF" stroke="#1D4ED8" stroke-width="3"/>
+    <rect x="14" y="13" width="22" height="28" rx="3" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+    <line x1="19" y1="21" x2="31" y2="21" stroke="#1D4ED8" stroke-width="2" stroke-linecap="round"/>
+    <line x1="19" y1="27" x2="31" y2="27" stroke="#1D4ED8" stroke-width="2" stroke-linecap="round"/>
+    <line x1="19" y1="33" x2="27" y2="33" stroke="#1D4ED8" stroke-width="2" stroke-linecap="round"/>
+    <line x1="44" y1="18" x2="72" y2="18" stroke="#93C5FD" stroke-width="4" stroke-linecap="round"/>
+    <line x1="44" y1="28" x2="66" y2="28" stroke="#93C5FD" stroke-width="4" stroke-linecap="round"/>
+    <path d="M45 40 L51 46 L63 34" fill="none" stroke="#16A34A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- sparkles -->
+  <path d="M30 40 L33 48 L41 51 L33 54 L30 62 L27 54 L19 51 L27 48 Z" fill="#FBBF24"/>
+  <path d="M176 120 L178 125 L183 127 L178 129 L176 134 L174 129 L169 127 L174 125 Z" fill="#60A5FA"/>
+  <circle cx="24" cy="132" r="3" fill="#93C5FD"/>
+  <circle cx="200" cy="100" r="2.5" fill="#FBBF24"/>
+</svg>
