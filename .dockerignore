@@ -1,0 +1,8 @@
+.git
+.venv
+venv
+.env
+__pycache__
+*.pyc
+tracker_data
+DEMO_CHEATSHEET_HE.md

@@ -1,0 +1,59 @@
+# Everything for the Temporal part in one command:
+#   docker compose up -d --build
+# Temporal server  -> localhost:7233, its web UI -> http://localhost:8233
+# Triage UI        -> http://localhost:8501
+# Keys come from the terminal that runs `docker compose` (or from a .env file next to this one).
+
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    user: root
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    ports:
+      - "7233:7233"
+      - "8233:8233"
+    volumes:
+      - temporal-data:/data
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["python", "triage/worker.py"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_KEY: ${SUPABASE_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      SIMULATE_SAVE_FAILURE: ${SIMULATE_SAVE_FAILURE:-0}
+      SIMULATE_TIMEOUT: ${SIMULATE_TIMEOUT:-0}
+    volumes:
+      - ./tracker_data:/app/tracker_data   # saved tickets stay on your computer
+    depends_on:
+      temporal:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ui:
+    build: .
+    command: ["streamlit", "run", "triage/streamlit_app.py",
+              "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./tracker_data:/app/tracker_data
+    depends_on:
+      temporal:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  temporal-data:
+    name: temporal-dev-data   # same volume as the earlier `docker run` setup, so workflows are kept

@@ -70,6 +70,8 @@ embeds them and uploads them to Supabase (safe to repeat), then triages D1. Afte
 ├── tests/
 │   ├── test_approval.py    Approval tests: 0/1/0/1 checks
 │   └── test_mcp.py         MCP lookup tests: tool list, found, not found, timeout
+├── Dockerfile              Image for the worker and the UI
+├── docker-compose.yml      Temporal + worker + UI in one command
 └── tracker_data/           Saved tickets (generated after approval)
 ```
 
@@ -161,42 +163,53 @@ $env:SIMULATE_TIMEOUT = "0"
 
 ## Temporal workflow and UI (optional bonus)
 
-### Temporal server in Docker
+### Run everything with Docker Compose
 
-The Temporal server runs in Docker (install Docker Desktop first). Its database lives on the
-`temporal-dev-data` volume, so pending workflows survive restarts of the worker and of the container.
-
-```powershell
-docker volume create temporal-dev-data
-docker run -d --name temporal-dev --user root -p 7233:7233 -p 8233:8233 -v temporal-dev-data:/data temporalio/temporal:latest server start-dev --ip 0.0.0.0 --db-filename /data/temporal.db
-```
-
-Temporal Web UI: http://localhost:8233. Stop with `docker stop temporal-dev`, start again with `docker start temporal-dev`.
-
-### Worker and UI
-
-Each in its own terminal, with `GEMINI_API_KEY`, `SUPABASE_URL` and `SUPABASE_KEY` set:
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it. Then, in a terminal
+with `GEMINI_API_KEY`, `SUPABASE_URL` and `SUPABASE_KEY` set (or with them in a `.env` file next to
+`docker-compose.yml`; `.env` is gitignored):
 
 ```powershell
-python triage/worker.py
-streamlit run triage/streamlit_app.py
+docker compose up -d --build
 ```
 
-Set `TEMPORAL_ADDRESS` if the server is not on `localhost:7233`.
+This starts three containers:
+
+| Service | What it is | Address |
+|---|---|---|
+| `temporal` | Temporal dev server; its database is on the `temporal-dev-data` volume, so workflows survive restarts | `localhost:7233`, Web UI http://localhost:8233 |
+| `worker` | `triage/worker.py`: runs the workflows and activities (Gemini, Supabase, MCP lookup, tracker) | |
+| `ui` | `triage/streamlit_app.py`: start tickets, approve drafts, ask the agent | http://localhost:8501 |
+
+`tracker_data/` is shared with your computer, so saved tickets are in `tracker_data/tickets.json`.
+Running the worker and UI in containers also avoids Windows Smart App Control, which can block the
+Temporal SDK's native library when it runs directly on Windows.
+
+```powershell
+docker compose logs -f worker        # follow the worker log (Ctrl+C stops following, not the worker)
+docker compose ps                    # status of the three containers
+docker compose stop                  # stop everything (start again with: docker compose up -d)
+```
+
+After changing code, run `docker compose up -d --build` again. Without Docker, the same programs run
+directly with `python triage/worker.py` and `streamlit run triage/streamlit_app.py` (set `TEMPORAL_ADDRESS`
+if the server is not on `localhost:7233`).
 
 ### Bonus demo: restart while pending, failure after write
 
 1. In the UI, run D3. It stops at `waiting_approval`.
-2. Stop the worker (Ctrl+C) and start it again with the failure hook on:
-   `$env:SIMULATE_SAVE_FAILURE = "1"; python triage/worker.py`
+2. Restart the worker with the failure hook on:
+   `$env:SIMULATE_SAVE_FAILURE = "1"; docker compose up -d worker`
+   The draft is still waiting after the restart.
 3. Approve in the UI. The save activity writes the ticket, then fails on attempt 1; Temporal retries it
-   (visible in the Web UI), and the retry finds the same `draft_id` and does not write again.
-4. Check `tracker_data/tickets.json`: one ticket.
+   (visible in the Web UI, http://localhost:8233), and the retry finds the same `draft_id` and does not write again.
+4. Check `tracker_data/tickets.json`: one ticket. Turn the hook off again:
+   `$env:SIMULATE_SAVE_FAILURE = "0"; docker compose up -d worker`
 
 ## Demo commands (3-minute walkthrough)
 
-Before the demo: Docker Desktop is running with the `temporal-dev` container, the worker runs in one
-terminal (`python triage/worker.py`) and the UI in another (`streamlit run triage/streamlit_app.py`).
+Before the demo: Docker Desktop is running and `docker compose up -d` has started Temporal, the worker
+and the UI (see "Run everything with Docker Compose").
 
 ```bash
 # 1. Grounded result (D1): Starter plan, no scheduled exports -> recommend, cites EXP-01#format-entitlement
