@@ -224,9 +224,10 @@ python triage/app.py --case D5 --before-fix
 python triage/app.py --case D5
 
 # 3. Approval step (D3): in the UI (http://localhost:8501) pick D3 and Start triage. The draft waits
-#    under "Waiting for approval" with title, summary, reason, evidence and account; the tracker
-#    stays at 0 tickets until you click Approve, then shows 1. Approving again does not add a second.
+#    under "Waiting for approval" with title, summary, reason, evidence and account; no ticket is
+#    saved until you click Approve (check with the command below: 0, then 1). Approving again does not add a second.
 #    The approve Signal is visible in the Temporal UI (http://localhost:8233), Event History.
+python -c "import json,pathlib; p=pathlib.Path('tracker_data/tickets.json'); print(len(json.loads(p.read_text())) if p.exists() else 0, 'tickets')"
 python tests/test_approval.py
 ```
 

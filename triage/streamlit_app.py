@@ -17,7 +17,6 @@ from temporalio.client import Client
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workflows import TriageInput, ApprovalSignal, TriageWorkflow, AgentWorkflow  # noqa: E402
-from tracker import count_tickets  # noqa: E402
 
 TASK_QUEUE = "triage-queue"
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -145,20 +144,12 @@ cases = load_cases()
 case_map = {c["id"]: c for c in cases}
 
 st.title("Support triage copilot", icon=":material/support_agent:")
-st.caption("Triage a customer ticket with RAG and an account lookup. "
-           "Escalations wait for an operator decision before a ticket is saved.")
 
 try:
     pending = run_async(find_pending())
     temporal_ok = True
 except Exception:
     pending, temporal_ok = [], False
-
-with st.grid(3):
-    st.metric("Tickets in tracker", count_tickets(), icon=":material/inventory_2:", border=True)
-    st.metric("Drafts waiting for approval", len(pending), icon=":material/front_hand:", border=True)
-    st.metric("Temporal", "Connected" if temporal_ok else "Offline",
-              icon=":material/hub:" if temporal_ok else ":material/cloud_off:", border=True)
 
 if not temporal_ok:
     st.error("Start the Temporal server (Docker) and the worker, then reload this page.",
