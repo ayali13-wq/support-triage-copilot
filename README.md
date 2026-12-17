@@ -4,21 +4,49 @@ An AI-powered triage tool that takes a customer support ticket and returns a str
 
 ## Setup
 
-**Requirements:** Python 3.12+, a Google AI Studio API key.
+**Requirements:** Python 3.12+, a free [Google AI Studio](https://aistudio.google.com/apikey) API key and a
+free [Supabase](https://supabase.com) project. Docker Desktop only for the optional Temporal part.
+
+**1. Install the packages**
 
 ```bash
+git clone https://github.com/ayali13-wq/support-triage-copilot.git
+cd support-triage-copilot
+python -m venv .venv
+.venv\Scripts\activate            # Linux / macOS: source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Set your API key (must be done in every new terminal window):
+**2. Check it works without any keys** (approval and MCP tests use local files only)
+
+```bash
+python tests/test_approval.py      # 11 passed, 0 failed
+python tests/test_mcp.py           # 8 passed, 0 failed
+```
+
+**3. Create the vector database (once).** In your Supabase project open **SQL Editor > New query**, paste
+the contents of [`supabase_setup.sql`](supabase_setup.sql) and click **Run**. It enables pgvector and creates
+the `kb_sections` table (768-dimension embeddings) and the `match_sections` search function.
+
+**4. Set the three settings** (in every new terminal window). The URL and key are in Supabase under
+**Project Settings > API**; use the `service_role` key (or the `anon` key if row level security is off for
+`kb_sections`). Keys stay in your terminal and are never written to the repository.
 
 ```bash
 # Windows PowerShell
-$env:GEMINI_API_KEY = "your-key"
+$env:GEMINI_API_KEY = "your-gemini-key"
+$env:SUPABASE_URL   = "https://your-project.supabase.co"
+$env:SUPABASE_KEY   = "your-supabase-key"
 
 # Linux / macOS
-export GEMINI_API_KEY="your-key"
+export GEMINI_API_KEY="your-gemini-key" SUPABASE_URL="https://your-project.supabase.co" SUPABASE_KEY="your-supabase-key"
 ```
+
+If a setting is missing, the commands stop and say which one to set.
+
+**5. First run.** `python triage/app.py --case D1` splits the 12 knowledge-base documents into sections,
+embeds them and uploads them to Supabase (safe to repeat), then triages D1. After that,
+`--skip-upload` in the evaluation reuses the uploaded sections.
 
 ## Project structure
 
@@ -29,6 +57,7 @@ export GEMINI_API_KEY="your-key"
 │   └── eval/               8 development cases + CSV template
 ├── triage/                 Application code
 │   ├── schema.py           Output schema validation and JSON parsing
+│   ├── settings.py         Required keys from environment variables, with clear errors
 │   ├── baseline.py         Baseline: ticket → model → validated result (no retrieval)
 │   ├── rag.py              Section parser, embeddings, retrieval
 │   ├── mcp_server.py       MCP server (stdio) with one read-only tool: lookup_account

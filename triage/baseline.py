@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from pathlib import Path
+import settings
 
 # Set GEMINI_MODEL to the model name shown in Google AI Studio; keep it fixed across eval runs.
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -75,7 +76,7 @@ def build_message(ticket, account_context=""):
 def call_model(ticket, account_context=""):
     from google import genai  # imported lazily so tests work without the package
     from google.genai import types
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    client = genai.Client(api_key=settings.require("GEMINI_API_KEY"))
     resp = client.models.generate_content(
         model=MODEL,
         contents=build_message(ticket, account_context),
@@ -129,6 +130,9 @@ if __name__ == "__main__":
     p.add_argument("--cases-file", default=str(DATA / "eval" / "development-cases.json"))
     p.add_argument("--mock", help="use this raw string instead of calling the model (for testing)")
     a = p.parse_args()
+    import settings
+    if a.mock is None:
+        settings.check_or_exit(("GEMINI_API_KEY",))
     ticket = a.ticket or (load_ticket(a.case, a.cases_file) if a.case else sys.exit("give --ticket or --case"))
     caller = (lambda t, ctx: a.mock) if a.mock is not None else call_model
     from mcp_client import account_context_for  # same MCP lookup as the RAG version

@@ -28,6 +28,8 @@ TEMPORAL_ADDRESS = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
 
 
 async def main():
+    import settings
+    settings.check_or_exit()  # the activities call Gemini and Supabase
     print(f"Connecting to Temporal server at {TEMPORAL_ADDRESS}...", flush=True)
     try:
         client = await Client.connect(TEMPORAL_ADDRESS)

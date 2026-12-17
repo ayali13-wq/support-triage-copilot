@@ -39,6 +39,7 @@ from baseline import triage as baseline_triage, DATA, MODEL  # noqa: E402
 from app import triage_rag  # noqa: E402
 from mcp_client import account_context_for  # noqa: E402
 from schema import parse_json  # noqa: E402
+import settings  # noqa: E402
 
 CASES_FILE = DATA / "eval" / "development-cases.json"
 EVAL_DIR = Path(__file__).resolve().parent
@@ -86,7 +87,7 @@ def judge_claims(ticket, inputs, result):
     answer = {k: result.get(k) for k in ("status", "summary", "next_action", "question", "evidence_ids")}
     message = f"INPUTS:\nTicket:\n{ticket}\n\n{inputs or '(no other inputs)'}\n\nANSWER:\n{json.dumps(answer, ensure_ascii=False)}"
     try:
-        client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        client = genai.Client(api_key=settings.require("GEMINI_API_KEY"))
         resp = client.models.generate_content(
             model=MODEL, contents=message,
             config=types.GenerateContentConfig(system_instruction=JUDGE_PROMPT,
@@ -262,4 +263,5 @@ if __name__ == "__main__":
     p.add_argument("--cases", default=str(CASES_FILE), help="cases file: .json or .txt (one ticket per line)")
     p.add_argument("--name", default="", help="suffix for the output files, e.g. unseen")
     a = p.parse_args()
+    settings.check_or_exit()
     run_eval(before_fix=a.before_fix, skip_upload=a.skip_upload, cases_file=a.cases, name=a.name)

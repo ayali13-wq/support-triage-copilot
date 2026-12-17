@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from supabase import create_client
+import settings
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 KB_PATH = DATA / "knowledge-base"
@@ -11,8 +12,8 @@ KB_PATH = DATA / "knowledge-base"
 
 def _get_supabase():
     return create_client(
-        os.environ["SUPABASE_URL"],
-        os.environ["SUPABASE_KEY"],
+        settings.require("SUPABASE_URL"),
+        settings.require("SUPABASE_KEY"),
     )
 
 
@@ -65,7 +66,7 @@ def embed_texts(texts):
     """Call Gemini embeddings API with reduced dimensions for pgvector compatibility."""
     from google import genai
     from google.genai import types
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    client = genai.Client(api_key=settings.require("GEMINI_API_KEY"))
     resp = client.models.embed_content(
         model="gemini-embedding-001",
         contents=texts,

@@ -18,6 +18,12 @@ if _triage_dir not in sys.path:
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
+
+def _setting(name):
+    """Required setting for an activity; a clear error (shown in the worker log) if it is missing."""
+    import settings
+    return settings.require(name)
+
 RAG_SYSTEM_PROMPT = """You are a support triage assistant for a software company.
 You will receive a customer ticket, relevant support document sections, and optionally account information.
 
@@ -78,7 +84,7 @@ async def activity_retrieve_sections(query: str) -> list:
     from rag import embed_texts
     from supabase import create_client
     q_vec = embed_texts([query])[0]
-    sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    sb = create_client(_setting("SUPABASE_URL"), _setting("SUPABASE_KEY"))
     result = sb.rpc("match_sections", {
         "query_embedding": q_vec,
         "match_count": 3,
@@ -95,7 +101,7 @@ async def activity_retrieve_sections(query: str) -> list:
 async def activity_call_model(ticket: str, context_text: str) -> str:
     from google import genai
     from google.genai import types
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    client = genai.Client(api_key=_setting("GEMINI_API_KEY"))
     user_message = f"Ticket:\n{ticket}\n\n---\nRelevant support documents:\n{context_text}"
     resp = client.models.generate_content(
         model=MODEL,
@@ -141,7 +147,7 @@ async def activity_answer_question(question: str) -> dict:
     from rag import embed_texts
     from supabase import create_client
     q_vec = embed_texts([question])[0]
-    sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    sb = create_client(_setting("SUPABASE_URL"), _setting("SUPABASE_KEY"))
     result = sb.rpc("match_sections", {
         "query_embedding": q_vec,
         "match_count": 3,
@@ -155,7 +161,7 @@ async def activity_answer_question(question: str) -> dict:
 
     from google import genai
     from google.genai import types
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    client = genai.Client(api_key=_setting("GEMINI_API_KEY"))
     resp = client.models.generate_content(
         model=MODEL,
         contents=f"Question: {question}\n\nRelevant documents:\n{context}",

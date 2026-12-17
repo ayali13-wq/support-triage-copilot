@@ -8,6 +8,7 @@ from pathlib import Path
 from schema import ValidationError, validate, parse_json
 from rag import load_sections, build_index, retrieve, format_context, upsert_sections
 from mcp_client import account_context_for, extract_account_id  # noqa: F401 (re-exported)
+import settings
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -47,7 +48,7 @@ def call_model_with_context(ticket, context_text, system_prompt=None):
     """Send the ticket + retrieved sections + account info to Gemini."""
     from google import genai
     from google.genai import types
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    client = genai.Client(api_key=settings.require("GEMINI_API_KEY"))
     user_message = f"Ticket:\n{ticket}\n\n---\nRelevant support documents:\n{context_text}"
     resp = client.models.generate_content(
         model=MODEL,
@@ -154,6 +155,8 @@ if __name__ == "__main__":
     p.add_argument("--mock", help="raw model output for testing (skips API call)")
     p.add_argument("--before-fix", action="store_true", help="use the prompt from before the D5 fix")
     a = p.parse_args()
+    import settings
+    settings.check_or_exit()  # also needed with --mock: sections are embedded and uploaded
     ticket = a.ticket or (load_ticket(a.case, a.cases_file) if a.case else sys.exit("give --ticket or --case"))
 
     # Build index: embed and upload sections to Supabase (once)
