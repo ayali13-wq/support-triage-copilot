@@ -211,9 +211,14 @@ with tab_triage:
                     badge(RUN_STYLE, status)
                     st.caption(f"`{wf_id}`")
 
+                # One line per step, showing its latest state ("running" is replaced by the result).
+                latest = {}
                 for log in logs:
+                    latest[log["step"]] = log
+                for log in latest.values():
                     icon = STEP_ICONS.get(log["status"], ":material/info:")
-                    st.markdown(f"{icon} **{STEP_NAMES.get(log['step'], log['step'])}** · {log['detail']}")
+                    detail = log["detail"].rstrip(" :")  # "By Dana:" when no note was given
+                    st.markdown(f"{icon} **{STEP_NAMES.get(log['step'], log['step'])}** · {detail}")
 
                 if result and result.get("status") in STATUS_STYLE:
                     with st.container(border=True):
