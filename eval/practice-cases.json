@@ -1,0 +1,22 @@
+[
+  {"id": "U1", "ticket": "A308 can't turn on scheduled exports, the toggle is greyed out.",
+   "expected": {"status": "escalate", "evidence_ids": ["EXP-02#disabled-controls"]}},
+  {"id": "U2", "ticket": "Our scheduled export for A403 has been stuck for about 2.5 hours.",
+   "expected": {"status": "needs_info", "evidence_ids": ["EXP-03#escalation-threshold"]}},
+  {"id": "U3", "ticket": "I renewed our annual plan 20 days ago. Can I get a refund?",
+   "expected": {"status": "recommend", "evidence_ids": ["BILL-01#review-window"]}},
+  {"id": "U4", "ticket": "My contacts import failed but I don't remember the error.",
+   "expected": {"status": "needs_info", "evidence_ids": ["IMP-01#duplicate-emails"]}},
+  {"id": "U5", "ticket": "CSV import fails with IMPORT_204.",
+   "expected": {"status": "recommend", "evidence_ids": ["IMP-01#duplicate-emails"]}},
+  {"id": "U6", "ticket": "My workspace invitation link says it expired.",
+   "expected": {"status": "recommend", "evidence_ids": ["AUTH-01#expired-invitation"]}},
+  {"id": "U7", "ticket": "Three people at Kestrel Works can't sign in since 9:00 CET, error SAML_403.",
+   "expected": {"status": "escalate", "evidence_ids": ["INC-01#when-to-escalate", "INC-01#incident-details"]}},
+  {"id": "U8", "ticket": "How often does RelayCRM sync with our workspace?",
+   "expected": {"status": "escalate", "evidence_ids": ["INT-01#documentation-scope"]}},
+  {"id": "U9", "ticket": "Our daily export stopped working for A555.",
+   "expected": {"status": "needs_info", "evidence_ids": ["EXP-02#disabled-controls"]}},
+  {"id": "U10", "ticket": "For A207, the scheduled export started 25 minutes late but finished fine.",
+   "expected": {"status": "recommend", "evidence_ids": ["EXP-03#normal-window"]}}
+]
