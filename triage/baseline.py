@@ -9,11 +9,11 @@ import os
 import sys
 from pathlib import Path
 import settings
+from schema import ValidationError, validate, parse_json  # shared with the RAG version
 
 # Set GEMINI_MODEL to the model name shown in Google AI Studio; keep it fixed across eval runs.
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 DATA = Path(__file__).resolve().parent.parent / "data"
-STATUSES = {"recommend", "needs_info", "escalate"}
 
 SYSTEM_PROMPT = """You are a support triage assistant for a software company.
 Given one customer ticket (and account information from a lookup, when available), return ONLY a JSON object with these keys:
@@ -23,47 +23,6 @@ Given one customer ticket (and account information from a lookup, when available
 - next_action: what the support engineer should do or share (required for recommend and escalate)
 - question: the specific question to ask the customer (required for needs_info)
 Do not invent section IDs. Output JSON only, no extra text."""
-
-
-class ValidationError(Exception):
-    pass
-
-
-def validate(data):
-    """Check the model output against the schema. Raises ValidationError with a useful message."""
-    if not isinstance(data, dict):
-        raise ValidationError("output is not a JSON object")
-    if data.get("status") not in STATUSES:
-        raise ValidationError(f"status must be one of {sorted(STATUSES)}, got {data.get('status')!r}")
-    if not isinstance(data.get("summary"), str) or not data["summary"].strip():
-        raise ValidationError("summary must be a non-empty string")
-    ids = data.get("evidence_ids", [])
-    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-        raise ValidationError("evidence_ids must be a list of strings")
-    if data["status"] == "needs_info":
-        if not isinstance(data.get("question"), str) or not data["question"].strip():
-            raise ValidationError("needs_info requires a non-empty question")
-    else:
-        if not isinstance(data.get("next_action"), str) or not data["next_action"].strip():
-            raise ValidationError(f"{data['status']} requires a non-empty next_action")
-    return {
-        "status": data["status"],
-        "summary": data["summary"].strip(),
-        "evidence_ids": ids,
-        "next_action": data.get("next_action"),
-        "question": data.get("question"),
-    }
-
-
-def parse_json(text):
-    text = text.strip()
-    if text.startswith("```"):  # tolerate a code fence
-        text = text.strip("`")
-        text = text[text.find("{"):]
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as e:
-        raise ValidationError(f"output is not valid JSON: {e}")
 
 
 def build_message(ticket, account_context=""):

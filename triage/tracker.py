@@ -12,24 +12,20 @@ from pathlib import Path
 DEFAULT_STORE = Path(__file__).resolve().parent.parent / "tracker_data" / "tickets.json"
 
 
-def make_draft_id(case_id, status, evidence_ids, account_id=None):
-    """Create a stable draft ID from the triage result.
+def make_draft_id(case_id, ticket_text):
+    """Create a stable draft ID from the ticket itself (case ID + normalized ticket text).
 
-    Same input always gives the same ID, so duplicate approvals don't create duplicate tickets.
+    It does not depend on model output, so rerunning triage on the same ticket (which may
+    cite slightly different evidence) still gives the same ID and cannot create a duplicate.
     """
-    parts = f"{case_id}|{status}|{'|'.join(sorted(evidence_ids))}|{account_id or ''}"
-    return hashlib.sha256(parts.encode()).hexdigest()[:12]
+    normalized = " ".join(ticket_text.split()).lower()
+    return hashlib.sha256(f"{case_id}|{normalized}".encode()).hexdigest()[:12]
 
 
 def make_draft(case_id, triage_result, ticket_text):
     """Create a draft from a triage result. The draft is NOT saved yet."""
     account = triage_result.get("_account_lookup", {})
-    draft_id = make_draft_id(
-        case_id,
-        triage_result["status"],
-        triage_result.get("evidence_ids", []),
-        account.get("account_id"),
-    )
+    draft_id = make_draft_id(case_id, ticket_text)
     return {
         "draft_id": draft_id,
         "case_id": case_id,
