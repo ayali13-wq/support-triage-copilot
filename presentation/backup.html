@@ -272,4 +272,20 @@ body{margin:0;background:#222} section{width:1920px;height:1080px;position:relat
 </div>
 
 </section>
+
+<section id="pipeline">
+<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
+<p class="eyebrow">The workflow</p>
+<h2>A fixed pipeline with one human gate</h2>
+<div class="pipe">
+<div class="stage rise"><p class="num">1</p><h3>Account lookup</h3><p>Extract ID → MCP: found, not found or timeout</p></div>
+<div class="stage rise d1"><p class="num">2</p><h3>Retrieve</h3><p>Top 3 current sections; archived policy filtered out</p></div>
+<div class="stage rise d2"><p class="num">3</p><h3>Model</h3><p>Ticket + sections + account context</p></div>
+<div class="stage rise d3"><p class="num">4</p><h3>Validate</h3><p>Schema check; drop citations not retrieved</p></div>
+<div class="stage gate rise d4"><p class="num" style="color:var(--orange)">5</p><h3>Approve</h3><p>escalate only: wait for the operator’s Signal</p></div>
+<div class="stage rise d4"><p class="num">6</p><h3>Save</h3><p>Write to Supabase once per draft ID</p></div>
+</div>
+<p class="guard">Why fixed, not a tool-calling loop: every ticket takes the same steps, one model call each, easy to debug — and full credit per the brief.</p>
+
+</section>
 </body></html>
