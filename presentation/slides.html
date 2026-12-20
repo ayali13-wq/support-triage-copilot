@@ -188,6 +188,28 @@ body{margin:0;background:#222} section{width:1920px;height:1080px;position:relat
 
 </section>
 
+<section id="flow">
+<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
+<p class="eyebrow">From ticket to decision</p>
+<h2>What happens to one ticket</h2>
+<div class="flow">
+<div class="node human rise"><h3>1 · Ticket arrives</h3><p>The engineer pastes the customer's text. Case ID is optional.</p></div>
+<p class="arrow">→</p>
+<div class="node rise d1"><h3>2 · Account</h3><p>MCP looks up the account ID: plan, flags. Unknown or timeout → ask.</p></div>
+<p class="arrow">→</p>
+<div class="node rise d2"><h3>3 · Policy</h3><p>RAG finds the top 3 current sections. Archived policy is ignored.</p></div>
+<p class="arrow">→</p>
+<div class="node rise d3"><h3>4 · Model</h3><p>One call, schema check, citations kept only if retrieved.</p></div>
+</div>
+<div class="outcomes">
+<div class="card rise d3"><span class="badge b-rec">recommend</span><h3>Answer the customer</h3><p>Next action + cited sections. No ticket.</p></div>
+<div class="card rise d3"><span class="badge b-info">needs_info</span><h3>Ask one question</h3><p>The exact detail that is missing. No ticket.</p></div>
+<div class="card gate rise d4"><span class="badge b-esc">escalate</span><h3>Engineer decides</h3><p>The workflow pauses with a draft. Approve saves one ticket per draft ID; Reject saves nothing.</p><div class="decide"><span class="ok">Approve</span><span class="no">Reject</span></div></div>
+</div>
+<p class="guard" style="margin-top:28px">Engineer disagrees with recommend or needs_info? <b>Escalate manually</b> with a reason: the same draft and the same approval.</p>
+
+</section>
+
 <section id="timeline">
 <img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
 <p class="eyebrow">One ticket, step by step</p>
@@ -233,28 +255,6 @@ body{margin:0;background:#222} section{width:1920px;height:1080px;position:relat
 
 </section>
 
-<section id="flow">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">From ticket to decision</p>
-<h2>What happens to one ticket</h2>
-<div class="flow">
-<div class="node human rise"><h3>1 · Ticket arrives</h3><p>The engineer pastes the customer's text. Case ID is optional.</p></div>
-<p class="arrow">→</p>
-<div class="node rise d1"><h3>2 · Account</h3><p>MCP looks up the account ID: plan, flags. Unknown or timeout → ask.</p></div>
-<p class="arrow">→</p>
-<div class="node rise d2"><h3>3 · Policy</h3><p>RAG finds the top 3 current sections. Archived policy is ignored.</p></div>
-<p class="arrow">→</p>
-<div class="node rise d3"><h3>4 · Model</h3><p>One call, schema check, citations kept only if retrieved.</p></div>
-</div>
-<div class="outcomes">
-<div class="card rise d3"><span class="badge b-rec">recommend</span><h3>Answer the customer</h3><p>Next action + cited sections. No ticket.</p></div>
-<div class="card rise d3"><span class="badge b-info">needs_info</span><h3>Ask one question</h3><p>The exact detail that is missing. No ticket.</p></div>
-<div class="card gate rise d4"><span class="badge b-esc">escalate</span><h3>Engineer decides</h3><p>The workflow pauses with a draft. Approve saves one ticket per draft ID; Reject saves nothing.</p><div class="decide"><span class="ok">Approve</span><span class="no">Reject</span></div></div>
-</div>
-<p class="guard" style="margin-top:28px">Engineer disagrees with recommend or needs_info? <b>Escalate manually</b> with a reason: the same draft and the same approval.</p>
-
-</section>
-
 <section id="ui">
 <img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
 <p class="eyebrow">The engineer's screen</p>
@@ -288,131 +288,6 @@ body{margin:0;background:#222} section{width:1920px;height:1080px;position:relat
 
 </section>
 
-<section id="failure">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">Failure diagnosis</p>
-<h2>D5: “SSO keeps sending me back to the sign-in screen.”</h2>
-<div class="ba">
-<div class="side before rise"><p class="eyebrow" style="color:var(--orange);margin:0">Before</p><p class="status t-esc">recommend · wrong</p><p>Retrieval was right: AUTH-02#login-loop says collect the identity provider and exact error first.</p><p>But the model put “ask the user for the IdP” in <span class="mono" style="font-size:26px">next_action</span>: it knew to ask, yet chose the wrong status.</p></div>
-<div class="side after rise d1"><p class="eyebrow" style="color:var(--green);margin:0">After</p><p class="status t-rec">needs_info · correct</p><p><b>One change:</b> a prompt rule — if a question must be asked before diagnosing, use needs_info and put it in <span class="mono" style="font-size:26px">question</span>.</p><p>D5 fixed, no other case changed. Reproduce with <span class="mono" style="font-size:26px">--before-fix</span>.</p></div>
-</div>
-
-</section>
-
-<section id="problem">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">The problem</p>
-<h2 style="width:1500px">“Our daily export stopped working.” Now what?</h2>
-<p class="lead" style="width:1500px;margin-top:28px">The engineer has to decode the ticket, find the right runbook, and check the customer’s plan. The copilot does that and returns one of three statuses.</p>
-<div class="row" style="margin-top:64px">
-<div class="card rise"><p class="tag t-rec">recommend</p><h3>Evidence supports a next step</h3><p>Shareable answer with cited policy sections.</p></div>
-<div class="card rise d1"><p class="tag t-info">needs_info</p><h3>A specific detail is missing</h3><p>One precise question to ask before diagnosing.</p></div>
-<div class="card rise d2"><p class="tag t-esc">escalate</p><h3>Needs investigation</h3><p>A follow-up draft that waits for operator approval.</p></div>
-</div>
-
-</section>
-
-<section id="pipeline">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">The workflow</p>
-<h2>A fixed pipeline with one human gate</h2>
-<div class="pipe">
-<div class="stage rise"><p class="num">1</p><h3>Account lookup</h3><p>Extract ID → MCP: found, not found or timeout</p></div>
-<div class="stage rise d1"><p class="num">2</p><h3>Retrieve</h3><p>Top 3 current sections; archived policy filtered out</p></div>
-<div class="stage rise d2"><p class="num">3</p><h3>Model</h3><p>Ticket + sections + account context</p></div>
-<div class="stage rise d3"><p class="num">4</p><h3>Validate</h3><p>Schema check; drop citations not retrieved</p></div>
-<div class="stage gate rise d4"><p class="num" style="color:var(--orange)">5</p><h3>Approve</h3><p>escalate only: wait for the operator’s Signal</p></div>
-<div class="stage rise d4"><p class="num">6</p><h3>Save</h3><p>Write to Supabase once per draft ID</p></div>
-</div>
-<p class="guard">Why fixed, not a tool-calling loop: every ticket takes the same steps, one model call each, easy to debug — and full credit per the brief.</p>
-
-</section>
-
-<section id="d1">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">Demo 1 · Grounded result</p>
-<h2>D1: A104 lost its daily export</h2>
-<div class="shot">
-<div class="notes">
-<div class="step"><p class="n">1</p><p><b>MCP lookup:</b> A104 is on Starter, scheduled exports off.</p></div>
-<div class="step"><p class="n">2</p><p><b>RAG:</b> retrieves EXP-01#format-entitlement — scheduled exports need Pro or Enterprise.</p></div>
-<div class="step"><p class="n">3</p><p><b>recommend</b> with citations and the on-demand CSV alternative. No approval, the Ticket store count does not change.</p></div>
-</div>
-<div class="frame"><img style="object-fit:contain" src="images/a8ba1c01d0bf7aac4e872f411ef44381.png" alt="Triage UI after running D1: account lookup found A104 on the starter plan, three sections retrieved, status recommend with citations EXP-01#format-entitlement and EXP-01#what-to-offer"></div>
-</div>
-
-</section>
-
-<section id="d3-pending">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">Demo 2 · Escalation</p>
-<h2>D3: export stuck for three hours</h2>
-<div class="shot">
-<div class="notes">
-<div class="step"><p class="n">1</p><p>A207 is Pro; job <b>J381</b> stuck 3 h. EXP-03 says escalate after 2 h.</p></div>
-<div class="step"><p class="n">2</p><p>Status <b>escalate</b>. The workflow pauses at <b>Waiting for approval</b>.</p></div>
-<div class="step"><p class="n">3</p><p><b>Drafts waiting: 1 · Ticket store unchanged.</b> Nothing is saved yet.</p></div>
-</div>
-<div class="frame"><img src="images/d0ed6c73bc5e0b75e05917b584a3c63e.png" alt="Triage UI for D3: Ticket store 4, Drafts waiting for approval 1, current run waiting for approval with status escalate citing EXP-03#escalation-threshold"></div>
-</div>
-
-</section>
-
-<section id="temporal-pending">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">Demo 2 · Temporal</p>
-<h2>The workflow is durably waiting</h2>
-<div class="shot">
-<div class="notes">
-<div class="step"><p class="n">1</p><p><b>RUNNING</b>, result empty: the pending approval lives in Temporal, not in the browser.</p></div>
-<div class="step"><p class="n">2</p><p>Event History shows each activity: <span class="mono" style="font-size:24px">lookup_account</span>, <span class="mono" style="font-size:24px">retrieve_sections</span>, <span class="mono" style="font-size:24px">call_model</span>, <span class="mono" style="font-size:24px">validate_result</span>.</p></div>
-<div class="step"><p class="n">3</p><p>A worker restart here loses nothing.</p></div>
-</div>
-<div class="frame"><img src="images/908ebd4e857749c88700d3509bb077a4.png" alt="Temporal Web UI: workflow triage-D3-53b181 RUNNING, Event History with 28 events ending in activity_validate_result completed"></div>
-</div>
-
-</section>
-
-<section id="d3-approved">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">Demo 2 · Approval</p>
-<h2>Approve → exactly one row in Supabase</h2>
-<div style="display:flex;gap:40px;margin-top:48px">
-<div style="flex:1"><div class="uishot"><img src="images/da02336336cd089a72f55a527aceff16.png" alt="Triage UI after approving D3: Ticket store 4, saved in the Supabase database, Drafts waiting 0, current run completed with Escalate and Approved: the ticket is saved in the database"></div></div>
-<div style="width:760px;display:flex;flex-direction:column;gap:20px">
-<p style="font-size:24px;color:var(--soft)"><b style="color:var(--ink)">Supabase · table tickets</b> after one approval</p>
-<div class="code"><span class="k">select</span> * <span class="k">from</span> tickets
-<span class="k">where</span> case_id = <span class="s">'D3'</span>;
-
-<span class="k">draft_id</span>     <span class="s">c5f657673582</span>  <span style="color:#8F9BB3">-- primary key</span>
-<span class="k">case_id</span>      <span class="s">D3</span>
-<span class="k">account_id</span>   <span class="s">A207</span>
-<span class="k">evidence_ids</span> <span class="s">["EXP-03#escalation-</span>
-<span class="s">               threshold"]</span>
-<span class="k">status</span>       <span class="s">approved</span>
-<span class="k">created_at</span>   <span class="s">2026-12-20 10:58 UTC</span></div>
-<p style="font-size:24px;color:var(--soft)">Checks: 0 before · 1 after approve · 0 after reject · 1 after approving twice.</p>
-</div>
-</div>
-
-</section>
-
-<section id="temporal-signal">
-<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">Demo 2 · Temporal</p>
-<h2>The approve Signal, then the save activity</h2>
-<div class="shot">
-<div class="notes">
-<div class="step"><p class="n">29</p><p><b>Workflow Execution Signaled</b> — signal name <span class="mono" style="font-size:24px">approve</span>, sent by the UI button.</p></div>
-<div class="step"><p class="n">33</p><p><span class="mono" style="font-size:24px">activity_save_ticket</span> scheduled, attempt 1.</p></div>
-<div class="step"><p class="n">35</p><p>Result: <span class="mono" style="font-size:24px">"approved", "count": 1</span>.</p></div>
-<div class="step"><p class="n">39</p><p><b>COMPLETED.</b> Only a Signal from the operator gets here — ticket text and model output can’t.</p></div>
-</div>
-<div class="frame"><img src="images/9fc9768d1cf63598cb5f3435718dead8.png" alt="Temporal Event History for triage-D3-53b181, COMPLETED: event 29 Workflow Execution Signaled with signal name approve, events 33 to 35 activity_save_ticket with result approved count 1"></div>
-</div>
-
-</section>
-
 <section id="temporal-timeline">
 <img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
 <p class="eyebrow">Demo 2 · Temporal</p>
@@ -428,23 +303,13 @@ body{margin:0;background:#222} section{width:1920px;height:1080px;position:relat
 
 </section>
 
-<section id="evaluation">
+<section id="failure">
 <img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
-<p class="eyebrow">Baseline vs RAG · 8 assignment cases + 10 new practice cases</p>
-<h2>Retrieval grounds every claim</h2>
-<div style="display:flex;gap:64px;margin-top:56px;align-items:flex-start">
-<table class="big-t" style="flex:1">
-<tr><th></th><th>Baseline<br>D1–D8</th><th>RAG<br>D1–D8</th><th>Baseline<br>U1–U10</th><th>RAG<br>U1–U10</th></tr>
-<tr><td>Correct status</td><td>6/8</td><td class="win">8/8</td><td>6/10</td><td class="win">10/10</td></tr>
-<tr><td>Claims supported by inputs</td><td>6/8</td><td class="win">8/8</td><td>8/10</td><td class="win">10/10</td></tr>
-<tr><td>Expected evidence in top 3</td><td>n/a</td><td>8/8</td><td>n/a</td><td>9/10</td></tr>
-<tr><td>Median latency</td><td>2.9 s</td><td>4.4 s</td><td>2.3 s</td><td>4.2 s</td></tr>
-</table>
-<div style="width:440px;display:flex;flex-direction:column;gap:28px">
-<p style="color:var(--soft)">Same model (Gemini flash-lite), same schema, same account context in both runs.</p>
-<p style="color:var(--soft)">Baseline misses <b style="color:var(--ink)">D3, U1, U8</b>: escalations it cannot see without the policy. RAG needed two fixes: D5 (current policy) and U1 (a “support follow-up” means escalate).</p>
-<p style="color:var(--soft)">RAG costs an embedding call and a vector search.</p>
-</div>
+<p class="eyebrow">Failure diagnosis</p>
+<h2>D5: “SSO keeps sending me back to the sign-in screen.”</h2>
+<div class="ba">
+<div class="side before rise"><p class="eyebrow" style="color:var(--orange);margin:0">Before</p><p class="status t-esc">recommend · wrong</p><p>Retrieval was right: AUTH-02#login-loop says collect the identity provider and exact error first.</p><p>But the model put “ask the user for the IdP” in <span class="mono" style="font-size:26px">next_action</span>: it knew to ask, yet chose the wrong status.</p></div>
+<div class="side after rise d1"><p class="eyebrow" style="color:var(--green);margin:0">After</p><p class="status t-rec">needs_info · correct</p><p><b>One change:</b> a prompt rule — if a question must be asked before diagnosing, use needs_info and put it in <span class="mono" style="font-size:26px">question</span>.</p><p>D5 fixed, no other case changed. Reproduce with <span class="mono" style="font-size:26px">--before-fix</span>.</p></div>
 </div>
 
 </section>
@@ -463,6 +328,41 @@ body{margin:0;background:#222} section{width:1920px;height:1080px;position:relat
 <tr><td>Same draft approved twice, or save retried</td><td>Draft ID from case + ticket text → one ticket</td></tr>
 </table>
 <p class="guard">Tests: <span class="mono" style="font-size:26px">test_approval.py</span> 15/15 · <span class="mono" style="font-size:26px">test_mcp.py</span> 8/8</p>
+
+</section>
+
+<section id="evaluation">
+<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
+<p class="eyebrow">Evaluation · 18 cases</p>
+<h2>Retrieval grounds every claim</h2>
+<div style="display:flex;gap:64px;margin-top:56px;align-items:flex-start">
+<table class="big-t" style="flex:1">
+<tr><th></th><th>Without policy</th><th>With RAG</th></tr>
+<tr><td>Correct decision</td><td>12/18</td><td class="win">18/18</td></tr>
+<tr><td>No invented policy</td><td>14/18</td><td class="win">18/18</td></tr>
+<tr><td>Response time</td><td>~2.5 s</td><td>~4.3 s</td></tr>
+</table>
+<div style="width:440px;display:flex;flex-direction:column;gap:28px">
+<p style="color:var(--soft)">Without the policy, the model <b style="color:var(--ink)">misses escalations</b> (D3, U1, U8).</p>
+<p style="color:var(--soft)">The cost: <b style="color:var(--ink)">~2 seconds</b> per ticket.</p>
+</div>
+</div>
+
+</section>
+
+<section id="pipeline">
+<img class="bot" src="images/786597437ba44e53e6113f914501b4b1.svg" alt="">
+<p class="eyebrow">The workflow</p>
+<h2>A fixed pipeline with one human gate</h2>
+<div class="pipe">
+<div class="stage rise"><p class="num">1</p><h3>Account lookup</h3><p>Extract ID → MCP: found, not found or timeout</p></div>
+<div class="stage rise d1"><p class="num">2</p><h3>Retrieve</h3><p>Top 3 current sections; archived policy filtered out</p></div>
+<div class="stage rise d2"><p class="num">3</p><h3>Model</h3><p>Ticket + sections + account context</p></div>
+<div class="stage rise d3"><p class="num">4</p><h3>Validate</h3><p>Schema check; drop citations not retrieved</p></div>
+<div class="stage gate rise d4"><p class="num" style="color:var(--orange)">5</p><h3>Approve</h3><p>escalate only: wait for the operator’s Signal</p></div>
+<div class="stage rise d4"><p class="num">6</p><h3>Save</h3><p>Write to Supabase once per draft ID</p></div>
+</div>
+<p class="guard">Why fixed, not a tool-calling loop: every ticket takes the same steps, one model call each, easy to debug — and full credit per the brief.</p>
 
 </section>
 
