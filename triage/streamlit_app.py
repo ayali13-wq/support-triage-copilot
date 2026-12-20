@@ -118,6 +118,11 @@ async def find_pending():
     return sorted(pending, key=lambda p: p["started"], reverse=True)
 
 
+async def query_draft(workflow_id):
+    client = await get_client()
+    return await client.get_workflow_handle(workflow_id).query(TriageWorkflow.get_draft)
+
+
 async def query_run(workflow_id):
     client = await get_client()
     handle = client.get_workflow_handle(workflow_id)
@@ -155,6 +160,55 @@ def load_cases():
 
 # The Temporal Web UI as the engineer's browser reaches it (not the container-internal address).
 TEMPORAL_UI_URL = os.environ.get("TEMPORAL_UI_URL", "http://localhost:8233").rstrip("/")
+
+
+def decision_block(workflow_id, draft, rerun_scope="app"):
+    """Draft details (collapsed) plus the Approve / Reject form for one waiting workflow."""
+    if draft:
+        with st.expander("Draft details", icon=":material/description:"):
+            st.markdown("  \n".join([
+                f"**Title:** {draft['title']}",
+                f"**Reason:** {draft['reason']}",
+                f"**Account ID:** {draft['account_id'] or 'unknown'}",
+                f"**Draft ID:** {draft['draft_id']}",
+            ]))
+            st.markdown("**Customer ticket**")
+            st.write(draft["ticket_text"])
+            st.caption("The draft ID is the idempotency key: approving the same draft again "
+                       "does not create a second ticket.")
+    else:
+        st.warning("Draft details are not available. Restart the worker so it runs the latest code.")
+
+    with st.form(f"decision_{workflow_id}", border=False):
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            reviewer = st.text_input("Reviewer", placeholder="Your name")
+            note = st.text_input("Note (optional)")
+        with st.container(horizontal=True):
+            approve = st.form_submit_button("Approve", type="primary", icon=":material/check:")
+            reject = st.form_submit_button("Reject", icon=":material/close:")
+    if approve or reject:
+        try:
+            run_async(send_decision(workflow_id, bool(approve), reviewer, note))
+            st.session_state.flash = ("ok", f"{'Approved' if approve else 'Rejected'} `{workflow_id}`.")
+        except Exception as e:
+            st.session_state.flash = ("err", f"Could not send the decision: {e}")
+        st.rerun(scope=rerun_scope)
+
+
+def plain_outcome(result, run_status):
+    """One plain sentence on what the operator should do with this result."""
+    kind, approval = result.get("status"), result.get("_approval")
+    if kind == "recommend":
+        return "You can answer the customer now."
+    if kind == "needs_info":
+        return "Ask the customer for the missing details first."
+    if approval == "approved":
+        return "Approved: the ticket is saved in the tracker."
+    if approval == "rejected":
+        return "Rejected: no ticket was saved."
+    if run_status == "waiting_approval":
+        return "Needs investigation: approve or reject the draft here."
+    return "Needs investigation."
 
 
 def temporal_link(workflow_id):
@@ -208,6 +262,8 @@ with st.grid(3):
         st.metric("Tickets in tracker", count_tickets(), icon=":material/inventory_2:")
     with st.container(key="card_stat_drafts", border=True, height="stretch"):
         st.metric("Drafts waiting for approval", len(pending), icon=":material/front_hand:")
+        if any(p["workflow_id"] != st.session_state.workflow_id for p in pending):
+            st.markdown("[:material/arrow_downward: Review other drafts](#waiting-for-approval)")
     with st.container(key="card_stat_temporal", border=True, height="stretch"):
         st.metric("Temporal", "Connected" if temporal_ok else "Offline",
                   icon=":material/hub:" if temporal_ok else ":material/cloud_off:")
@@ -282,14 +338,22 @@ with tab_triage:
                 latest = {}
                 for log in logs:
                     latest[log["step"]] = log
-                for log in latest.values():
+
+                def step_line(log):
                     icon = STEP_ICONS.get(log["status"], ":material/info:")
                     detail = log["detail"].rstrip(" :")  # "By Dana:" when no note was given
-                    st.markdown(f"{icon} **{STEP_NAMES.get(log['step'], log['step'])}** · {detail}")
+                    return f"{icon} **{STEP_NAMES.get(log['step'], log['step'])}** · {detail}"
 
-                if result and result.get("status") in STATUS_STYLE:
+                has_result = bool(result and result.get("status") in STATUS_STYLE)
+                if not has_result and latest:
+                    # Still working: show only the step in progress, the rest is in the list below.
+                    st.markdown(step_line(list(latest.values())[-1]))
+
+                if has_result:
                     with st.container(border=True):
-                        badge(STATUS_STYLE, result["status"])
+                        with st.container(horizontal=True, vertical_alignment="center"):
+                            badge(STATUS_STYLE, result["status"])
+                            st.markdown(f"**{plain_outcome(result, status)}**")
                         st.markdown(result.get("summary", ""))
                         if result.get("question"):
                             st.markdown(f"**Question for the customer:** {result['question']}")
@@ -297,6 +361,24 @@ with tab_triage:
                             st.markdown(f"**Next action:** {result['next_action']}")
                         if result.get("evidence_ids"):
                             st.markdown(" ".join(f":blue-badge[{e}]" for e in result["evidence_ids"]))
+
+                # Decide here, next to the result, instead of scrolling to the queue.
+                if status == "waiting_approval":
+                    current_draft = next((p["draft"] for p in pending if p["workflow_id"] == wf_id), None)
+                    if current_draft is None:
+                        try:
+                            current_draft = run_async(query_draft(wf_id))
+                        except Exception:
+                            current_draft = None
+                    decision_block(wf_id, current_draft)
+
+                # The full step log, collapsed: Temporal keeps every event for deeper digging.
+                if latest:
+                    with st.expander(f"Workflow steps ({len(latest)})", icon=":material/list:"):
+                        for log in latest.values():
+                            st.markdown(step_line(log))
+
+                if has_result:
                     # The engineer can still escalate a ticket the model answered. This starts a new
                     # run whose draft waits for Approve like any other: no ticket is saved here.
                     run_input = st.session_state.run_inputs.get(wf_id)
@@ -330,53 +412,29 @@ with tab_triage:
         current_run()
 
     # --------------------------------------------------------------------- #
-    st.subheader("Waiting for approval", icon=":material/front_hand:")
-    if not pending:
-        st.caption("No escalation drafts are waiting. Escalations from any run appear here, "
+    # Drafts from other runs (another tab, before a reload). The current run's draft is
+    # decided in the Current run card above, so it is not repeated here.
+    others = [p for p in pending if p["workflow_id"] != st.session_state.workflow_id]
+    st.subheader("Other drafts waiting for approval", icon=":material/front_hand:",
+                 anchor="waiting-for-approval")
+    if not others:
+        st.caption("No other escalation drafts are waiting. Drafts from any run appear here, "
                    "even after a page reload or a worker restart.")
     else:
-        ids = [p["workflow_id"] for p in pending]
-        default = ids.index(st.session_state.workflow_id) if st.session_state.workflow_id in ids else 0
+        ids = [p["workflow_id"] for p in others]
         chosen_id = st.selectbox(
-            "Draft", ids, index=default,
-            format_func=lambda i: f"{i}  ·  started {next(p['started'] for p in pending if p['workflow_id'] == i):%H:%M:%S}",
+            "Draft", ids,
+            format_func=lambda i: f"{i}  ·  started {next(p['started'] for p in others if p['workflow_id'] == i):%H:%M:%S}",
         )
-        draft = next(p["draft"] for p in pending if p["workflow_id"] == chosen_id)
-
+        draft = next(p["draft"] for p in others if p["workflow_id"] == chosen_id)
         with st.container(key="card_draft", border=True):
             if draft:
-                st.markdown(f"#### {draft['title']}")
-                fields = {
-                    "Summary": draft["summary"],
-                    "Reason": draft["reason"],
-                    "Evidence IDs": ", ".join(draft["evidence_ids"]) or "none",
-                    "Account ID": draft["account_id"] or "unknown",
-                    "Draft ID": draft["draft_id"],
-                }
-                # Plain markdown rather than st.table, which goes through pandas/numpy.
-                st.markdown("  \n".join(f"**{k}:** {v}" for k, v in fields.items()))
-                with st.expander("Customer ticket", icon=":material/mail:"):
-                    st.write(draft["ticket_text"])
-                st.caption("The draft ID is the idempotency key: approving the same draft again "
-                           "does not create a second ticket.")
-                temporal_link(chosen_id)
-            else:
-                st.warning("Draft details are not available. Restart the worker so it runs the latest code.")
-
-            with st.form("decision", border=False):
-                with st.container(horizontal=True, vertical_alignment="bottom"):
-                    reviewer = st.text_input("Reviewer", placeholder="Your name")
-                    note = st.text_input("Note (optional)")
-                with st.container(horizontal=True):
-                    approve = st.form_submit_button("Approve", type="primary", icon=":material/check:")
-                    reject = st.form_submit_button("Reject", icon=":material/close:")
-            if approve or reject:
-                try:
-                    run_async(send_decision(chosen_id, bool(approve), reviewer, note))
-                    st.session_state.flash = ("ok", f"{'Approved' if approve else 'Rejected'} `{chosen_id}`.")
-                except Exception as e:
-                    st.session_state.flash = ("err", f"Could not send the decision: {e}")
-                st.rerun()
+                st.markdown(f"**{draft['title'].strip()}**")
+                st.markdown(draft["summary"])
+                if draft["evidence_ids"]:
+                    st.markdown(" ".join(f":blue-badge[{e}]" for e in draft["evidence_ids"]))
+            temporal_link(chosen_id)
+            decision_block(chosen_id, draft)
 
 # ===========================================================================
 # Agent chat (runs on the worker as a short workflow)
