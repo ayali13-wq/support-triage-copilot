@@ -48,7 +48,7 @@ STEP_NAMES = {
     "start": "Ticket received", "account_lookup": "Account lookup (MCP)",
     "retrieval": "Document search (RAG)", "model_call": "Model + validation",
     "manual_escalation": "Manual escalation",
-    "approval": "Operator approval", "tracker": "Ticket tracker", "done": "Done",
+    "approval": "Operator approval", "tracker": "Ticket store", "done": "Done",
 }
 
 HERO_IMAGE = Path(__file__).resolve().parent / "assets" / "agent.svg"
@@ -263,7 +263,7 @@ except Exception:
 with st.grid(3):
     with st.container(key="card_stat_tickets", border=True, height="stretch"):
         storage, ticket_count, storage_reason = storage_status()
-        st.metric("Tickets in tracker", ticket_count, icon=":material/inventory_2:")
+        st.metric("Ticket store", ticket_count, icon=":material/inventory_2:")
         if storage == "supabase":
             st.caption(":material/cloud_done: Saved in the Supabase database")
         else:
