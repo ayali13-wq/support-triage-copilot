@@ -46,6 +46,7 @@ STEP_ICONS = {
 STEP_NAMES = {
     "start": "Ticket received", "account_lookup": "Account lookup (MCP)",
     "retrieval": "Document search (RAG)", "model_call": "Model + validation",
+    "manual_escalation": "Manual escalation",
     "approval": "Operator approval", "tracker": "Ticket tracker", "done": "Done",
 }
 
@@ -125,10 +126,11 @@ async def query_run(workflow_id):
             await handle.query(TriageWorkflow.get_result))
 
 
-async def start_run(case_id, ticket):
+async def start_run(case_id, ticket, manual_reason=""):
     client = await get_client()
     wf_id = f"triage-{case_id}-{uuid.uuid4().hex[:6]}"
-    await client.start_workflow(TriageWorkflow.run, TriageInput(case_id=case_id, ticket=ticket),
+    await client.start_workflow(TriageWorkflow.run,
+                                TriageInput(case_id=case_id, ticket=ticket, manual_reason=manual_reason),
                                 id=wf_id, task_queue=TASK_QUEUE)
     return wf_id
 
@@ -181,6 +183,8 @@ if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
 if "flash" not in st.session_state:
     st.session_state.flash = None
+if "run_inputs" not in st.session_state:
+    st.session_state.run_inputs = {}  # workflow ID -> (case ID, ticket text), for manual escalation
 
 cases = load_cases()
 case_map = {c["id"]: c for c in cases}
@@ -245,8 +249,9 @@ with tab_triage:
             if st.button("Start triage", type="primary", icon=":material/play_arrow:",
                          width="stretch", disabled=not (ticket_text.strip() and temporal_ok)):
                 try:
-                    st.session_state.workflow_id = run_async(start_run(
-                        case_id.strip() or default_case_id(ticket_text), ticket_text))
+                    run_case_id = case_id.strip() or default_case_id(ticket_text)
+                    st.session_state.workflow_id = run_async(start_run(run_case_id, ticket_text))
+                    st.session_state.run_inputs[st.session_state.workflow_id] = (run_case_id, ticket_text)
                     st.session_state.last_run_status = None
                 except Exception as e:
                     st.error(f"Failed to start the workflow: {e}")
@@ -292,6 +297,25 @@ with tab_triage:
                             st.markdown(f"**Next action:** {result['next_action']}")
                         if result.get("evidence_ids"):
                             st.markdown(" ".join(f":blue-badge[{e}]" for e in result["evidence_ids"]))
+                    # The engineer can still escalate a ticket the model answered. This starts a new
+                    # run whose draft waits for Approve like any other: no ticket is saved here.
+                    run_input = st.session_state.run_inputs.get(wf_id)
+                    if (status == "completed" and run_input
+                            and result.get("status") in ("recommend", "needs_info")):
+                        with st.popover("Escalate manually", icon=":material/outgoing_mail:"):
+                            with st.form(f"manual_{wf_id}", border=False):
+                                reason = st.text_input("Why does this need investigation?",
+                                                       placeholder="e.g. Customer says the CSV alternative does not work")
+                                if st.form_submit_button("Create draft for approval", type="primary",
+                                                         icon=":material/front_hand:"):
+                                    if not reason.strip():
+                                        st.warning("Add a reason so the draft explains the escalation.")
+                                    else:
+                                        new_id = run_async(start_run(*run_input, manual_reason=reason.strip()))
+                                        st.session_state.run_inputs[new_id] = run_input
+                                        st.session_state.workflow_id = new_id
+                                        st.session_state.last_run_status = None
+                                        st.rerun(scope="app")
                     with st.expander("Raw result", icon=":material/data_object:"):
                         st.json(result)
 

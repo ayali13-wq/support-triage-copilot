@@ -51,6 +51,9 @@ Output JSON only, no extra text."""
 class TriageInput:
     case_id: str
     ticket: str
+    # Set when the engineer escalates a ticket the model did not escalate. The draft still
+    # waits for an operator's approve Signal like any other escalation.
+    manual_reason: str = ""
 
 
 @dataclass
@@ -255,6 +258,18 @@ class TriageWorkflow:
         if account_id:  # the draft's account ID comes from here (see tracker.make_draft)
             triage_result["_account_lookup"] = {"account_id": account_id, "outcome": account_outcome}
         self._log("model_call", "ok", f"Status: {triage_result['status']}")
+
+        # 4b. Manual escalation requested by the engineer: keep the model's summary and
+        # evidence, record what it originally said, and route the draft to approval.
+        reason = input.manual_reason.strip()
+        if reason and triage_result["status"] != "escalate":
+            triage_result["_model_status"] = triage_result["status"]
+            triage_result["_manual_escalation"] = True
+            triage_result["status"] = "escalate"
+            triage_result["next_action"] = f"Manual escalation by the support engineer: {reason}"
+            triage_result["question"] = None
+            self._log("manual_escalation", "ok",
+                      f"Model said {triage_result['_model_status']}; escalated by the engineer: {reason}")
         self.result = triage_result
 
         # 5. If escalate → wait for human approval signal
