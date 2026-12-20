@@ -42,6 +42,9 @@ services:
     build: .
     command: ["streamlit", "run", "triage/streamlit_app.py",
               "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true"]
+    env_file:
+      - path: .env
+        required: false   # without Supabase keys the ticket count comes from tracker_data/tickets.json
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_UI_URL: ${TEMPORAL_UI_URL:-http://localhost:8233}   # opened by the browser, not the container

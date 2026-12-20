@@ -50,3 +50,20 @@ begin
     limit match_count;
 end;
 $$;
+
+-- 5. Approved follow-up tickets (written only after an operator approves a draft).
+--    draft_id is the primary key, so the same draft can never be saved twice.
+--    Without this table (or without access to it) the app saves to tracker_data/tickets.json
+--    and shows a message in the UI.
+create table if not exists tickets (
+  draft_id     text primary key,
+  case_id      text not null,
+  title        text not null,
+  summary      text not null,
+  reason       text,
+  evidence_ids jsonb not null default '[]'::jsonb,
+  account_id   text,
+  ticket_text  text not null,
+  status       text not null default 'approved',
+  created_at   timestamptz not null default now()
+);

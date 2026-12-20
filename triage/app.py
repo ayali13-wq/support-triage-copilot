@@ -27,6 +27,7 @@ Rules:
 - Only cite section IDs that were provided to you. Do not invent IDs.
 - If the provided sections do not contain enough information, set status to "needs_info" or "escalate" as appropriate.
 - If account lookup failed or the account was not found, ask for clarification.
+- If a policy section says to prepare a support follow-up (a follow-up ticket for support), set status to "escalate".
 {needs_info_rule}- Use the CURRENT policy. Ignore archived documents.
 Output JSON only, no extra text."""
 

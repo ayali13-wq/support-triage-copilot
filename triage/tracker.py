@@ -1,15 +1,22 @@
-"""Local ticket store. Saves approved follow-up tickets to a JSON file.
+"""Ticket store. Saves approved follow-up tickets to Supabase, or to a local JSON file.
 
 Key behavior:
 - A ticket is saved ONLY after a human operator approves it.
 - The draft_id is the key: approving the same draft twice creates one ticket, not two.
-- The file is easy to inspect (pretty-printed JSON).
+- save_ticket() writes to the Supabase table `tickets` (see supabase_setup.sql). If the
+  database cannot be used (no keys, no table, no permission, network error), it saves to
+  tracker_data/tickets.json instead and returns a warning that the UI shows.
+- Functions given an explicit store path (the tests) use only the JSON file.
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 
 DEFAULT_STORE = Path(__file__).resolve().parent.parent / "tracker_data" / "tickets.json"
+DB_TABLE = "tickets"
+DB_COLUMNS = ("draft_id", "case_id", "title", "summary", "reason", "evidence_ids",
+              "account_id", "ticket_text", "status")
 
 
 def default_case_id(ticket_text):
@@ -98,6 +105,88 @@ def reject_draft(draft):
     return f"Draft {draft['draft_id']} rejected. Nothing saved."
 
 
-def count_tickets(store_path=DEFAULT_STORE):
-    """Return the number of tickets in the store."""
+def count_json(store_path=DEFAULT_STORE):
+    """Number of tickets in the local JSON file."""
     return len(load_store(store_path))
+
+
+# ---------------------------------------------------------------------------
+# Supabase, with the JSON file as fallback
+# ---------------------------------------------------------------------------
+
+class StorageUnavailable(RuntimeError):
+    pass
+
+
+def _db():
+    """Supabase client, or StorageUnavailable with a short reason."""
+    try:
+        import settings  # noqa: F401  loads .env into the environment
+    except Exception:
+        pass
+    url = os.environ.get("SUPABASE_URL", "").strip()
+    key = os.environ.get("SUPABASE_KEY", "").strip()
+    if not url or not key:
+        raise StorageUnavailable("SUPABASE_URL and SUPABASE_KEY are not set")
+    try:
+        from supabase import create_client
+        return create_client(url, key)
+    except Exception as e:
+        raise StorageUnavailable(f"cannot connect: {_short(e)}") from e
+
+
+def _short(e):
+    text = getattr(e, "message", None) or str(e) or type(e).__name__
+    return " ".join(str(text).split())[:160]
+
+
+def _json_fallback(draft, reason):
+    saved, msg = approve_draft(draft, DEFAULT_STORE)
+    warning = (f"The database could not be used ({reason}). "
+               f"The ticket was saved to the local file tracker_data/tickets.json instead.")
+    return {"saved": saved, "backend": "json", "message": msg, "warning": warning}
+
+
+def save_ticket(draft):
+    """Save an approved draft: Supabase first, the JSON file if the database cannot be used.
+
+    Returns a dict: saved (bool), backend ("supabase" or "json"), message, warning (or None).
+    """
+    try:
+        sb = _db()
+    except StorageUnavailable as e:
+        return _json_fallback(draft, str(e))
+    row = {k: draft.get(k) for k in DB_COLUMNS}
+    row["status"] = "approved"
+    try:
+        existing = sb.table(DB_TABLE).select("draft_id").eq("draft_id", row["draft_id"]).execute()
+        if existing.data:
+            return {"saved": False, "backend": "supabase", "warning": None,
+                    "message": f"Draft {row['draft_id']} already exists in the database (duplicate)."}
+        sb.table(DB_TABLE).insert(row).execute()
+    except Exception as e:
+        if "23505" in str(e) or "duplicate key" in str(e):  # a concurrent retry won the race
+            return {"saved": False, "backend": "supabase", "warning": None,
+                    "message": f"Draft {row['draft_id']} already exists in the database (duplicate)."}
+        return _json_fallback(draft, _short(e))
+    draft["status"] = "approved"
+    return {"saved": True, "backend": "supabase", "warning": None,
+            "message": f"Ticket saved to the Supabase table '{DB_TABLE}'."}
+
+
+def storage_status():
+    """(backend, ticket count, reason). backend is "supabase" or "json"; reason says why not the DB."""
+    try:
+        sb = _db()
+        r = sb.table(DB_TABLE).select("draft_id", count="exact").limit(1).execute()
+        return "supabase", r.count or 0, None
+    except Exception as e:
+        reason = str(e) if isinstance(e, StorageUnavailable) else _short(e)
+        return "json", count_json(), reason
+
+
+def count_tickets(store_path=None):
+    """Number of saved tickets: in the given JSON file, or wherever tickets are saved now."""
+    if store_path is not None:
+        return count_json(store_path)
+    return storage_status()[1]

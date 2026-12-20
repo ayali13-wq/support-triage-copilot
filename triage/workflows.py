@@ -39,6 +39,7 @@ Rules:
 - If the provided sections do not contain enough information, set status to "needs_info" or "escalate" as appropriate.
 - If account lookup failed or the account was not found, ask for clarification.
 - IMPORTANT: If you need to ask the customer a question before you can diagnose the issue (e.g. missing details like identity provider, error message, account ID), set status to "needs_info" and put the question in the "question" field. Do NOT use "recommend" with a next_action that asks the customer a question.
+- If a policy section says to prepare a support follow-up (a follow-up ticket for support), set status to "escalate".
 - Use the CURRENT policy. Ignore archived documents.
 Output JSON only, no extra text."""
 
@@ -130,19 +131,19 @@ async def activity_validate_result(raw: str) -> dict:
 
 @activity.defn
 async def activity_save_ticket(case_id: str, triage_result_json: str, ticket_text: str, approved: bool, reviewer: str) -> dict:
-    from tracker import make_draft, approve_draft, reject_draft, count_tickets
+    from tracker import make_draft, save_ticket, reject_draft
     triage_result = json.loads(triage_result_json)
     draft = make_draft(case_id, triage_result, ticket_text)
     if approved:
-        saved, msg = approve_draft(draft)
+        # Supabase first; if it cannot be used, the JSON file, with a warning for the UI.
+        result = save_ticket(draft)
         # Demo hook: fail the first attempt AFTER the write. Temporal retries the activity,
         # and the stable draft_id makes the retry a no-op, so the tracker still holds one ticket.
         if os.environ.get("SIMULATE_SAVE_FAILURE") == "1" and activity.info().attempt == 1:
             raise RuntimeError("Simulated failure after tracker write (attempt 1)")
-        return {"action": "approved", "saved": saved, "message": msg, "count": count_tickets()}
-    else:
-        msg = reject_draft(draft)
-        return {"action": "rejected", "saved": False, "message": msg, "count": count_tickets()}
+        return {"action": "approved", **result}
+    msg = reject_draft(draft)
+    return {"action": "rejected", "saved": False, "backend": None, "message": msg, "warning": None}
 
 
 @activity.defn
@@ -288,8 +289,13 @@ class TriageWorkflow:
 
             if self.approval_signal.approved:
                 self._log("approval", "approved", f"By {self.approval_signal.reviewer}: {self.approval_signal.note}")
-                self._log("tracker", "ok", save_result["message"])
+                if save_result.get("warning"):
+                    self._log("tracker", "fallback", save_result["warning"])
+                else:
+                    self._log("tracker", "ok", save_result["message"])
                 triage_result["_approval"] = "approved"
+                triage_result["_storage"] = save_result.get("backend")
+                triage_result["_storage_warning"] = save_result.get("warning")
             else:
                 self._log("approval", "rejected", f"By {self.approval_signal.reviewer}: {self.approval_signal.note}")
                 self._log("tracker", "ok", save_result["message"])

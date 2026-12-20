@@ -1,7 +1,7 @@
 """Streamlit UI: submit a ticket, follow its workflow, approve or reject the draft, ask the agent.
 
-Everything that needs API keys runs on the worker. This UI only talks to Temporal
-and reads the local tracker file, so it needs no keys of its own.
+Model and search calls run on the worker. This UI talks to Temporal and reads the ticket
+count: from Supabase when SUPABASE_URL / SUPABASE_KEY are set, else from the local JSON file.
 Theme: .streamlit/config.toml (run from the project root).
 """
 import asyncio
@@ -17,7 +17,7 @@ from temporalio.client import Client
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workflows import TriageInput, ApprovalSignal, TriageWorkflow, AgentWorkflow  # noqa: E402
-from tracker import count_tickets, default_case_id  # noqa: E402
+from tracker import storage_status, default_case_id  # noqa: E402
 
 TASK_QUEUE = "triage-queue"
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -42,6 +42,7 @@ STEP_ICONS = {
     "waiting": ":material/front_hand:", "skipped": ":material/skip_next:",
     "not_found": ":material/warning:", "timeout": ":material/timer_off:",
     "error": ":material/error:", "rejected": ":material/cancel:",
+    "fallback": ":material/warning:",
 }
 STEP_NAMES = {
     "start": "Ticket received", "account_lookup": "Account lookup (MCP)",
@@ -203,7 +204,9 @@ def plain_outcome(result, run_status):
     if kind == "needs_info":
         return "Ask the customer for the missing details first."
     if approval == "approved":
-        return "Approved: the ticket is saved in the tracker."
+        if result.get("_storage") == "json":
+            return "Approved: the ticket is saved in the local JSON file."
+        return "Approved: the ticket is saved in the database."
     if approval == "rejected":
         return "Rejected: no ticket was saved."
     if run_status == "waiting_approval":
@@ -259,7 +262,14 @@ except Exception:
 
 with st.grid(3):
     with st.container(key="card_stat_tickets", border=True, height="stretch"):
-        st.metric("Tickets in tracker", count_tickets(), icon=":material/inventory_2:")
+        storage, ticket_count, storage_reason = storage_status()
+        st.metric("Tickets in tracker", ticket_count, icon=":material/inventory_2:")
+        if storage == "supabase":
+            st.caption(":material/cloud_done: Saved in the Supabase database")
+        else:
+            st.caption(":material/save: Saved in local JSON (database unavailable)",
+                       help=f"Tickets go to tracker_data/tickets.json because the database "
+                            f"could not be used: {storage_reason}")
     with st.container(key="card_stat_drafts", border=True, height="stretch"):
         st.metric("Drafts waiting for approval", len(pending), icon=":material/front_hand:")
         if any(p["workflow_id"] != st.session_state.workflow_id for p in pending):
@@ -361,6 +371,8 @@ with tab_triage:
                             st.markdown(f"**Next action:** {result['next_action']}")
                         if result.get("evidence_ids"):
                             st.markdown(" ".join(f":blue-badge[{e}]" for e in result["evidence_ids"]))
+                    if result.get("_storage_warning"):
+                        st.warning(result["_storage_warning"], icon=":material/save:")
 
                 # Decide here, next to the result, instead of scrolling to the queue.
                 if status == "waiting_approval":

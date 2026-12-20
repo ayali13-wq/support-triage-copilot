@@ -183,9 +183,14 @@ This starts three containers:
 | `worker` | `triage/worker.py`: runs the workflows and activities (Gemini, Supabase, MCP lookup, tracker) | |
 | `ui` | `triage/streamlit_app.py`: start tickets, approve drafts, ask the agent | http://localhost:8501 |
 
-The worker gets the keys from `.env` (`env_file` in `docker-compose.yml`); they are not copied into the
-image (`.dockerignore` leaves `.env` out). The UI needs no keys: it only talks to Temporal.
-`tracker_data/` is shared with your computer, so saved tickets are in `tracker_data/tickets.json`.
+The worker and the UI get the keys from `.env` (`env_file` in `docker-compose.yml`); they are not
+copied into the image (`.dockerignore` leaves `.env` out).
+
+**Where approved tickets go.** The worker saves each approved ticket to the Supabase table `tickets`
+(created by `supabase_setup.sql`; `draft_id` is the primary key). If the database cannot be used,
+for example no Supabase keys, no table or no write permission, the ticket is saved to
+`tracker_data/tickets.json` instead, and the UI says so: a warning on the approved run, and
+"Saved in local JSON" under the ticket counter. `tracker_data/` is shared with your computer.
 Running the worker and UI in containers also avoids Windows Smart App Control, which can block the
 Temporal SDK's native library when it runs directly on Windows.
 
