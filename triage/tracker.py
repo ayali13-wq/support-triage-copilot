@@ -12,6 +12,16 @@ from pathlib import Path
 DEFAULT_STORE = Path(__file__).resolve().parent.parent / "tracker_data" / "tickets.json"
 
 
+def default_case_id(ticket_text):
+    """Case ID for a ticket typed without one, e.g. T-3f9a2c.
+
+    Derived from the normalized ticket text, so the same ticket always gets the same ID
+    and its draft ID stays stable across reruns (no duplicate tickets).
+    """
+    normalized = " ".join(ticket_text.split()).lower()
+    return "T-" + hashlib.sha256(normalized.encode()).hexdigest()[:6]
+
+
 def make_draft_id(case_id, ticket_text):
     """Create a stable draft ID from the ticket itself (case ID + normalized ticket text).
 

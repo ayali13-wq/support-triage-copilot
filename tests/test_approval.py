@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "triage"))
 
-from tracker import make_draft, approve_draft, reject_draft, count_tickets, load_store
+from tracker import make_draft, approve_draft, reject_draft, count_tickets, load_store, default_case_id
 
 # A fake triage result for D3 (we don't need the real model for these tests)
 D3_RESULT = {
@@ -103,6 +103,18 @@ def run_tests():
     draft = make_draft("D3", sneaky_result, sneaky_ticket)
     check("draft still pending", draft["status"], "pending")
     check("tickets without operator approval", count_tickets(store), 0)
+
+    # --- Test 7: ticket typed without a case ID -> stable generated ID, still 1 ticket ---
+    print("\nTest 7: No case ID given (custom ticket)")
+    store = fresh_store()
+    cid1 = default_case_id(D3_TICKET)
+    cid2 = default_case_id("  " + D3_TICKET.upper() + "  ")  # same ticket, different spacing/case
+    check("generated ID format", cid1.startswith("T-") and len(cid1) == 8, True)
+    check("same ticket -> same generated ID", cid1, cid2)
+    check("different ticket -> different ID", cid1 != default_case_id("Another ticket"), True)
+    approve_draft(make_draft(cid1, D3_RESULT, D3_TICKET), store)
+    approve_draft(make_draft(cid2, D3_RESULT, D3_TICKET), store)
+    check("tickets after rerunning the same custom ticket", count_tickets(store), 1)
 
     print(f"\n{'=' * 40}")
     print(f"  {passed} passed, {failed} failed")

@@ -17,7 +17,7 @@ from temporalio.client import Client
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workflows import TriageInput, ApprovalSignal, TriageWorkflow, AgentWorkflow  # noqa: E402
-from tracker import count_tickets  # noqa: E402
+from tracker import count_tickets, default_case_id  # noqa: E402
 
 TASK_QUEUE = "triage-queue"
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -187,14 +187,18 @@ with tab_triage:
                 format_func=lambda o: o if o == "Custom ticket" else f"{o} · {case_map[o]['ticket'][:48]}…",
             )
             sample = case_map.get(selected)
-            case_id = st.text_input("Case ID", value=sample["id"] if sample else "",
-                                    key=f"case_id_{selected}")
+            case_id = st.text_input("Case ID (optional)", value=sample["id"] if sample else "",
+                                    key=f"case_id_{selected}",
+                                    placeholder="Leave empty to generate one from the ticket text",
+                                    help="An empty ID becomes T-xxxxxx, derived from the ticket text, "
+                                         "so rerunning the same ticket keeps the same draft ID.")
             ticket_text = st.text_area("Ticket text", value=sample["ticket"] if sample else "",
                                        height=140, key=f"ticket_{selected}")
             if st.button("Start triage", type="primary", icon=":material/play_arrow:",
-                         width="stretch", disabled=not (case_id and ticket_text and temporal_ok)):
+                         width="stretch", disabled=not (ticket_text.strip() and temporal_ok)):
                 try:
-                    st.session_state.workflow_id = run_async(start_run(case_id, ticket_text))
+                    st.session_state.workflow_id = run_async(start_run(
+                        case_id.strip() or default_case_id(ticket_text), ticket_text))
                     st.session_state.last_run_status = None
                 except Exception as e:
                     st.error(f"Failed to start the workflow: {e}")
