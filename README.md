@@ -20,9 +20,14 @@ pip install -r requirements.txt
 **2. Check it works without any keys** (approval and MCP tests use local files only)
 
 ```bash
-python tests/test_approval.py      # 11 passed, 0 failed
+python tests/test_approval.py      # 19 passed, 0 failed
 python tests/test_mcp.py           # 8 passed, 0 failed
 ```
+
+**What runs without keys.** Only the tests above. Triaging a ticket needs all three keys: Gemini answers,
+and Supabase holds the knowledge base that retrieval searches (`kb_sections`). Supabase also stores approved
+tickets (`tickets`); if that save cannot reach the database (no table, no write permission, Supabase down),
+the ticket is saved to `tracker_data/tickets.json` instead and the UI shows a message.
 
 **3. Create the vector database (once).** In your Supabase project open **SQL Editor > New query**, paste
 the contents of [`supabase_setup.sql`](supabase_setup.sql) and click **Run**. It enables pgvector and creates
@@ -108,7 +113,7 @@ Then run the approval tests to verify 0/1/0/1 behavior:
 python tests/test_approval.py
 ```
 
-Expected output: 11 passed, 0 failed.
+Expected output: 19 passed, 0 failed.
 
 ### Evaluation: baseline vs RAG
 
@@ -229,11 +234,11 @@ python triage/app.py --case D5 --before-fix
 python triage/app.py --case D5
 
 # 3. Approval step (D3): in the UI (http://localhost:8501) pick D3 and Start triage. The draft waits
-#    under "Waiting for approval" with title, summary, reason, evidence and account; the "Tickets in
-#    tracker" card stays at 0 until you click Approve, then shows 1 (or check with the command below).
-#    Approving again does not add a second.
+#    in the Current run card with title, summary, reason, evidence and account; the "Ticket store"
+#    count does not change until you click Approve, then goes up by one (in Supabase, or in
+#    tracker_data/tickets.json if the database is unavailable). Approving the same draft again adds nothing.
 #    The approve Signal is visible in the Temporal UI (http://localhost:8233), Event History.
-python -c "import json,pathlib; p=pathlib.Path('tracker_data/tickets.json'); print(len(json.loads(p.read_text())) if p.exists() else 0, 'tickets')"
+python -c "import sys; sys.path.insert(0,'triage'); import tracker; print(tracker.storage_status())"
 python tests/test_approval.py
 ```
 
