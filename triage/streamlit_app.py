@@ -49,6 +49,37 @@ STEP_NAMES = {
     "approval": "Operator approval", "tracker": "Ticket tracker", "done": "Done",
 }
 
+HERO_IMAGE = Path(__file__).resolve().parent / "assets" / "agent.svg"
+
+
+def workspace_css():
+    """A calm workspace: tinted header band and white, softly shadowed cards (the user asked
+    for a nicer background). Scoped to the .st-key-* classes of keyed containers only."""
+    dark = st.context.theme.type == "dark"
+    tint_a, tint_b, dots, edge, card, shadow = (
+        ("rgba(37,99,235,0.28)", "rgba(124,58,237,0.20)", "rgba(147,197,253,0.10)",
+         "rgba(96,165,250,0.25)", "#131C31", "0 8px 24px rgba(0,0,0,0.35)")
+        if dark else
+        ("rgba(191,219,254,0.95)", "rgba(221,214,254,0.85)", "rgba(29,78,216,0.08)",
+         "rgba(29,78,216,0.14)", "#FFFFFF", "0 1px 2px rgba(15,23,42,0.04), 0 8px 24px rgba(15,23,42,0.07)")
+    )
+    st.html(f"""<style>
+    .st-key-hero {{
+        background:
+            radial-gradient(circle, {dots} 1.2px, transparent 1.3px) 0 0 / 18px 18px,
+            radial-gradient(110% 120% at 0% 0%, {tint_a} 0%, transparent 62%),
+            radial-gradient(110% 120% at 100% 100%, {tint_b} 0%, transparent 62%);
+        border: 1px solid {edge};
+        border-radius: 1.25rem;
+        padding: 1.25rem 1.75rem;
+    }}
+    [class*="st-key-card_"] {{
+        background: {card};
+        border-radius: 0.9rem;
+        box-shadow: {shadow};
+    }}
+    </style>""")
+
 
 # ---------------------------------------------------------------------------
 # Temporal helpers
@@ -120,6 +151,16 @@ def load_cases():
         return json.load(f)
 
 
+# The Temporal Web UI as the engineer's browser reaches it (not the container-internal address).
+TEMPORAL_UI_URL = os.environ.get("TEMPORAL_UI_URL", "http://localhost:8233").rstrip("/")
+
+
+def temporal_link(workflow_id):
+    """Button that opens this run's Event History in the Temporal Web UI, in a new tab."""
+    st.link_button("Open in Temporal", f"{TEMPORAL_UI_URL}/namespaces/default/workflows/{workflow_id}",
+                   icon=":material/open_in_new:", type="tertiary")
+
+
 def badge(style_map, key):
     color, icon, label = style_map.get(key, ("gray", ":material/circle:", str(key)))
     st.badge(label, icon=icon, color=color)
@@ -144,9 +185,13 @@ if "flash" not in st.session_state:
 cases = load_cases()
 case_map = {c["id"]: c for c in cases}
 
-st.title("Support triage copilot", icon=":material/support_agent:")
-st.caption("Triage a customer ticket with RAG and an account lookup. "
-           "Escalations wait for an operator decision before a ticket is saved.")
+workspace_css()
+with st.container(key="hero", horizontal=True, vertical_alignment="center", gap="large"):
+    st.image(str(HERO_IMAGE), width=110, alt="")  # decorative: the title says what it is
+    with st.container(gap="small"):
+        st.title("Support triage copilot", anchor=False)
+        st.caption("Paste a customer ticket. The copilot checks the account, finds the policy "
+                   "and suggests the next step. Escalations wait for your approval.")
 
 try:
     pending = run_async(find_pending())
@@ -155,10 +200,13 @@ except Exception:
     pending, temporal_ok = [], False
 
 with st.grid(3):
-    st.metric("Tickets in tracker", count_tickets(), icon=":material/inventory_2:", border=True)
-    st.metric("Drafts waiting for approval", len(pending), icon=":material/front_hand:", border=True)
-    st.metric("Temporal", "Connected" if temporal_ok else "Offline",
-              icon=":material/hub:" if temporal_ok else ":material/cloud_off:", border=True)
+    with st.container(key="card_stat_tickets", border=True, height="stretch"):
+        st.metric("Tickets in tracker", count_tickets(), icon=":material/inventory_2:")
+    with st.container(key="card_stat_drafts", border=True, height="stretch"):
+        st.metric("Drafts waiting for approval", len(pending), icon=":material/front_hand:")
+    with st.container(key="card_stat_temporal", border=True, height="stretch"):
+        st.metric("Temporal", "Connected" if temporal_ok else "Offline",
+                  icon=":material/hub:" if temporal_ok else ":material/cloud_off:")
 
 if not temporal_ok:
     st.error("Start the Temporal server (Docker) and the worker, then reload this page.",
@@ -179,7 +227,7 @@ with tab_triage:
     col_new, col_run = st.columns([2, 3], gap="medium")
 
     with col_new:
-        with st.container(border=True):
+        with st.container(key="card_new", border=True):
             st.subheader("New ticket", icon=":material/edit_note:")
             options = ["Custom ticket"] + [c["id"] for c in cases]
             selected = st.selectbox(
@@ -208,7 +256,7 @@ with tab_triage:
         # machine's Application Control policy can block.
         @st.fragment(run_every=2)
         def current_run():
-            with st.container(border=True):
+            with st.container(key="card_run", border=True):
                 st.subheader("Current run", icon=":material/account_tree:")
                 wf_id = st.session_state.workflow_id
                 if not wf_id:
@@ -223,6 +271,7 @@ with tab_triage:
                 with st.container(horizontal=True, vertical_alignment="center"):
                     badge(RUN_STYLE, status)
                     st.caption(f"`{wf_id}`")
+                    temporal_link(wf_id)
 
                 # One line per step, showing its latest state ("running" is replaced by the result).
                 latest = {}
@@ -270,7 +319,7 @@ with tab_triage:
         )
         draft = next(p["draft"] for p in pending if p["workflow_id"] == chosen_id)
 
-        with st.container(border=True):
+        with st.container(key="card_draft", border=True):
             if draft:
                 st.markdown(f"#### {draft['title']}")
                 fields = {
@@ -286,6 +335,7 @@ with tab_triage:
                     st.write(draft["ticket_text"])
                 st.caption("The draft ID is the idempotency key: approving the same draft again "
                            "does not create a second ticket.")
+                temporal_link(chosen_id)
             else:
                 st.warning("Draft details are not available. Restart the worker so it runs the latest code.")
 
@@ -308,10 +358,8 @@ with tab_triage:
 # Agent chat (runs on the worker as a short workflow)
 # ===========================================================================
 
-AGENT_IMAGE = Path(__file__).resolve().parent / "assets" / "agent.svg"
 AGENT_AVATAR = ":material/smart_toy:"
-AGENT_GREETING = ("Hi! I'm the support policy agent. Ask me anything about plans, exports, billing or "
-                  "sign-in, and I'll answer from the knowledge base with the sections I used.")
+AGENT_GREETING = "Hi! Ask me about plans, exports, billing or sign-in. I answer from the knowledge base."
 SUGGESTIONS = {
     ":blue[:material/schedule:] Scheduled exports": "Which plans include scheduled exports?",
     ":violet[:material/receipt_long:] Invoices": "Can a workspace member download invoices?",
@@ -367,21 +415,17 @@ def show_message(msg):
 with tab_agent:
     agent_panel_css()
     with st.container(key="agent_panel", gap="medium"):
-        with st.container(horizontal=True, vertical_alignment="center", gap="large"):
-            st.image(str(AGENT_IMAGE), width=150, alt="")  # decorative: the heading says what it is
-            with st.container(gap="small"):
-                st.subheader("Support policy agent", anchor=False)
-                st.markdown("Answers come only from the knowledge base, with the sections they used.")
-
         # The conversation: the agent greets first, then questions and answers. New messages are
         # written into this box, which sits above the input, so they never appear below it.
-        conversation = st.container(key="agent_chat", height=360, gap="small")
+        # Before the first question it only holds the short greeting, so the input sits right
+        # under it; once there is a conversation it gets a fixed, scrollable height.
+        conversation = st.container(key="agent_chat", gap="small",
+                                    height=360 if st.session_state.chat_history else "content")
         with conversation:
             show_message({"role": "assistant", "content": AGENT_GREETING})
             for msg in st.session_state.chat_history:
                 show_message(msg)
 
-        st.markdown("**:material/edit: Write your question here**")
         # Default submit mode: "disable" never re-enabled here, because the Triage tab's
         # auto-refreshing fragment keeps a run in progress.
         prompt = st.chat_input("Type a question for the agent and press Enter", key="agent_input")
